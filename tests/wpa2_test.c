@@ -439,6 +439,15 @@ int main(void)
 	}
 	g_rsne = NULL;
 
+	/* M3 with a good MIC but a GTK that does not unwrap: not a GTK rekey */
+	wpa2_ctx_init(&c, spa, aa, pmk, NULL, 0, WIFI_CIPHER_CCMP, WIFI_CIPHER_CCMP);
+	assert(RX(frame(f, PW | ACK, 1, 0xaa, NULL, 0)) == 1);
+	size_t n = frame(f, PW | ACK | MIC | SEC | ENC, 2, 0xaa, c.tptk, 0x11);
+	f[18 + 95] ^= 1;
+	memset(f + 18 + 77, 0, 16);
+	assert(wpa2_compute_eapol_mic(WPA_KEY_INFO_VER_HMAC_SHA1, c.tptk, f + 14, n - 14, f + 18 + 77) == 0);
+	assert(RX(n) == 1 && !gr && !c.has_gtk);
+
 	/* random MAC: locally administered unicast, stable per network, different per network and per dongle */
 	uint8_t m1[6], m2[6], m3[6], m4[6];
 	wifi_random_mac(pmk, 0, (const uint8_t *)"home", 4, m1);
