@@ -76,8 +76,8 @@ Connect times from the daemon log on the same day:
 
 - AIC8800D80: plug-in to a DHCP lease in about 8 s, most of it the firmware upload and the dongle
   re-enumerating.
-- RTL8852BU: about 4.4 s from the dongle appearing in Wi-Fi mode to a DHCP lease. The switch out of
-  driver-CD mode adds about 2 s before that.
+- RTL8852BU: plug-in to a DHCP lease in 6.6 to 7.0 s. The switch out of driver-CD mode takes about
+  2.3 s of that, and the rest is the connect and DHCP.
 - Reconnecting the AIC8800D80 to the saved network (DISCONNECT, then RECONNECT) took about 0.5 s to an IP
   address with v1.0.2. `scripts/bench-connect.sh` measures it.
 

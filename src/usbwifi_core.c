@@ -95,8 +95,10 @@ static void set_host_link(bool up) {
         char *p[] = { "ifconfig", wifi_if_host, "peer", wifi_if_peer, NULL };
         char *np[] = { "ifconfig", wifi_if_host, "-peer", NULL };
         char *a[] = { "ifconfig", wifi_if_host, up ? "up" : "down", NULL };
-        (void)run_cmd("/sbin/ifconfig", up ? p : np);
-        (void)run_cmd("/sbin/ifconfig", a);
+        /* up before peer: peering is what configd sees as link-up, and a DHCP sent on a down feth fails
+           and backs off 1.7 s */
+        (void)run_cmd("/sbin/ifconfig", up ? a : np);
+        (void)run_cmd("/sbin/ifconfig", up ? p : a);
     }
     pthread_mutex_unlock(&host_lock);
 }
