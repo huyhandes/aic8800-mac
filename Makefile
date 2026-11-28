@@ -100,13 +100,14 @@ clean:
 .PHONY: all clean
 
 # self-check (no root): WPA2 handshake and lkpi shim unit tests, then driver bring-up + scan against the plugged dongle
-check: build/usbwifid build/libusb-1.0.0.dylib build/wpa2_test build/reord_test build/aic_framing_test build/drv_contract_test build/kernel_test build/mac80211_test
+check: build/usbwifid build/libusb-1.0.0.dylib build/wpa2_test build/reord_test build/aic_framing_test build/drv_contract_test build/kernel_test build/mac80211_test build/mlme_test
 	./build/wpa2_test
 	./build/reord_test
 	./build/aic_framing_test
 	./build/drv_contract_test
 	./build/kernel_test
 	./build/mac80211_test
+	./build/mlme_test
 	AICD_NO_NET=1 ./build/usbwifid scan
 
 build/wpa2_test: tests/wpa2_test.c src/wpa2.h src/wifi_ctl.h src/ft.h src/wpa3.h src/lkpi/ccmp.h
@@ -125,4 +126,6 @@ build/kernel_test: src/lkpi/tests/kernel_test.c src/lkpi/kernel.c $(LK_HDR)
 	$(CC) -std=gnu11 -Isrc/lkpi/include -Isrc/lkpi $(filter %.c,$^) -o $@
 build/mac80211_test: src/lkpi/tests/mac80211_test.c src/lkpi/mac80211.c src/lkpi/kernel.c $(LK_HDR)
 	$(CC) -std=gnu11 -Wno-everything -Isrc/lkpi/include -Isrc/lkpi $(filter %.c,$^) -o $@
+build/mlme_test: src/lkpi/tests/mlme_test.c src/lkpi/mlme.c src/lkpi/mac80211.c src/lkpi/kernel.c $(LK_HDR)
+	$(CC) -std=gnu11 -Wno-everything -Isrc/lkpi/include -Isrc/lkpi src/lkpi/tests/mlme_test.c src/lkpi/mac80211.c src/lkpi/kernel.c -o $@
 .PHONY: check
