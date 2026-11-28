@@ -136,6 +136,16 @@ static inline void rx_reord_flush_tid(rx_reord_t *r,
     q->drop_sn       = RX_REORD_SN_UNINIT;
 }
 
+/* new BA session: the window starts at the ADDBA SSN, as in mac80211, so a lost first frame is not
+   skipped and its retry is not dropped as a dup */
+static inline void rx_reord_start_tid(rx_reord_t *r, uint8_t tid, uint16_t ssn,
+                                      rx_reord_deliver_fn deliver, rx_reord_drop_fn drop, void *ctx) {
+    rx_reord_flush_tid(r, tid, false, deliver, drop, ctx);
+    if (r && tid < RX_REORD_TID_CNT) {
+        r->tids[tid].ind_sn = ssn & RX_REORD_SN_MASK;
+    }
+}
+
 static inline void rx_reord_flush_all(rx_reord_t *r,
                                       bool drop_only,
                                       rx_reord_deliver_fn deliver,

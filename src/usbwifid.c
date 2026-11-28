@@ -2068,8 +2068,6 @@ int main(int argc, char **argv) {
         for (int i = 3; i < argc; ++i) {
             if (strcmp(argv[i], "--stay") == 0) {
                 stay = true;
-            } else if (strcmp(argv[i], "--no-dhcp") == 0) {
-                /* old flag, ignored: configd runs DHCP on the network service */
             } else if (!pass) {
                 pass = argv[i];
             }

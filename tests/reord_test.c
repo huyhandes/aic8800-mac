@@ -47,6 +47,17 @@ int main(void) {
     assert(nout == 4);
     sub(&a, 1, 11, false); /* fills the hole: 1, then the buffered 2 without its retry's tail */
     assert(nout == 6 && out[4] == 11 && out[5] == 7);
+    /* ADDBA SSN 100, frame 100 lost: 101 waits, and the retry of 100 releases both in order */
+    static rx_reord_t b;
+    rx_reord_init(&b);
+    nout = 0;
+    submit(&b, 40); /* traffic before the BA session */
+    rx_reord_start_tid(&b, 0, 100, deliver, drop, NULL);
+    nout = 0;
+    submit(&b, 101);
+    assert(nout == 0);
+    submit(&b, 100);
+    assert(nout == 2 && out[0] == 100 && out[1] == 101);
     puts("reord_test ok");
     return 0;
 }

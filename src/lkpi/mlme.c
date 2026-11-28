@@ -891,8 +891,7 @@ static void mgmt_work_fn(struct wiphy *w, struct wiphy_work *wk)
 
 					__skb_queue_head_init(&o.q);
 					mutex_lock(&rx_lock);
-					rx_reord_flush_tid(&M.reord, tid, false, rx_deliver, rx_drop, &o);
-					M.reord.tids[tid].ind_sn = ssn & RX_REORD_SN_MASK; /* the window starts at the SSN, as in mac80211 */
+					rx_reord_start_tid(&M.reord, tid, ssn, rx_deliver, rx_drop, &o);
 					M.ba_rx |= BIT(tid);
 					mutex_unlock(&rx_lock);
 					rx_flush_out(&o);
