@@ -136,6 +136,7 @@ static int run_scan_and_wait(io_connect_t conn,
                              wifi_scan_list_t *out_list,
                              char *err_buf,
                              size_t err_cap) {
+    memset(out_list, 0, sizeof(*out_list)); /* a SIGTERM before the first poll leaves no results, not stack garbage */
     kern_return_t kr = wifi_start_scan(conn, ssid, ssid_len, freqs, n_freqs);
     if (kr != KERN_SUCCESS) {
         set_err(err_buf, err_cap, "START_SCAN failed: 0x%08x", kr);
