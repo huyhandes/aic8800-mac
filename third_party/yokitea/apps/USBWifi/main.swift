@@ -593,7 +593,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(disabledInfoItem("Driver daemon not running: reinstall USB Wifi"))
         } else if list.isEmpty {
             menu.addItem(disabledInfoItem("USB Wi-Fi Adapter Not Found", bold: true))
-            menu.addItem(disabledInfoItem("Plug in a supported adapter (AIC8800D80, RTL8852BU)"))
         } else {
             // one adapter: the network list sits in the menu itself; several: one section each, with
             // the networks in a submenu so every adapter's status stays in view
