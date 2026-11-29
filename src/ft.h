@@ -92,7 +92,7 @@ static inline const uint8_t *ft_sub(const uint8_t *fte, uint8_t id) {
 
 /* GTK subelement: key info (2, key ID in bits 0-1), key length (1), RSC (8), AES key wrapped key */
 static inline int ft_gtk(const uint8_t kek[16], const uint8_t *sub, uint8_t *idx, uint8_t gtk[WPA2_KEY_LEN],
-                             uint8_t *len) {
+                             uint8_t *len, uint8_t rsc[6]) {
     uint8_t plain[64];
     size_t plain_len = sizeof(plain);
     if (!sub || sub[1] < 11U + 24U || sub[1] > 11U + 8U + sizeof(plain) || (sub[1] - 11U) % 8U != 0U ||
@@ -106,6 +106,7 @@ static inline int ft_gtk(const uint8_t kek[16], const uint8_t *sub, uint8_t *idx
     *idx = sub[2] & 3U;
     *len = sub[4];
     memcpy(gtk, plain, sub[4]);
+    memcpy(rsc, sub + 5, 6U);
     return 0;
 }
 
@@ -168,10 +169,12 @@ static inline uint8_t *ft_put_fte(uint8_t *o, const ft_state_t *s, uint8_t count
     return e;
 }
 
-/* the R1KH-ID and R0KH-ID subelements of an FTE, checked */
-static inline int ft_khs(const uint8_t *fte, uint8_t r1kh[6], ft_state_t *s) {
+/* the R1KH-ID and R0KH-ID subelements of an FTE, checked. learn: the initial association takes the R0KH-ID;
+   an FT auth response must carry the one our PMK-R0 came from */
+static inline int ft_khs(const uint8_t *fte, uint8_t r1kh[6], ft_state_t *s, bool learn) {
     const uint8_t *r1 = fte ? ft_sub(fte, 1U) : NULL, *r0 = fte ? ft_sub(fte, 3U) : NULL;
-    if (!r1 || r1[1] != 6U || !r0 || r0[1] < 1U || r0[1] > 48U) {
+    if (!r1 || r1[1] != 6U || !r0 || r0[1] < 1U || r0[1] > 48U ||
+        (!learn && (r0[1] != s->r0kh_len || memcmp(r0 + 2, s->r0kh, r0[1]) != 0))) {
         return -1;
     }
     memcpy(r1kh, r1 + 2, 6U);
@@ -190,7 +193,7 @@ static inline int ft_initial(ft_state_t *s, const uint8_t pmk[32], const uint8_t
                              uint8_t *kd, size_t cap) {
     const uint8_t *fte = ft_ie(ft->resp, ft->resp_len, 55U);
     uint8_t r1kh[6], r1_name[16];
-    if (!fte || fte[1] < 82U || ft_khs(fte, r1kh, s) != 0 || 40U + 5U + fte[1] + 2U > cap) {
+    if (!fte || fte[1] < 82U || ft_khs(fte, r1kh, s, true) != 0 || 40U + 5U + fte[1] + 2U > cap) {
         return -1;
     }
     s->ok = false;
@@ -217,7 +220,7 @@ static inline int ft_reassoc_ie(void *arg, const uint8_t *ies, size_t len, uint8
     ft_state_t *s = arg;
     const uint8_t *fte = ft_ie(ies, len, 55U);
     uint8_t r1_name[16];
-    if (!fte || fte[1] < 82U || memcmp(fte + 52, s->snonce, 32U) != 0 || ft_khs(fte, s->r1kh, s) != 0 ||
+    if (!fte || fte[1] < 82U || memcmp(fte + 52, s->snonce, 32U) != 0 || ft_khs(fte, s->r1kh, s, false) != 0 ||
         cap < 40U + 5U + 2U + 82U + 8U + 2U + s->r0kh_len) {
         return -1;
     }
@@ -239,8 +242,8 @@ static inline int ft_finish(ft_state_t *s, const struct wifi_ft *ft, wpa2_ctx_t 
                   *fte = ft_ie(ft->resp, ft->resp_len, 55U);
     uint8_t mic[16];
     if (!fte || fte[1] < 82U || memcmp(fte + 20, s->anonce, 32U) != 0 || memcmp(fte + 52, s->snonce, 32U) != 0 ||
-        ft_mic(s->ptk, s->sta, s->ap, 6U, rsne, mde, fte, mic) != 0 || memcmp(mic, fte + 4, 16U) != 0 ||
-        ft_gtk(s->ptk + 16, ft_sub(fte, 2U), &c->gtk_idx, c->gtk, &c->gtk_len) != 0) {
+        ft_mic(s->ptk, s->sta, s->ap, 6U, rsne, mde, fte, mic) != 0 || timingsafe_bcmp(mic, fte + 4, 16U) != 0 ||
+        ft_gtk(s->ptk + 16, ft_sub(fte, 2U), &c->gtk_idx, c->gtk, &c->gtk_len, c->gtk_rsc) != 0) {
         return -1;
     }
     memcpy(c->ptk, s->ptk, 64U);

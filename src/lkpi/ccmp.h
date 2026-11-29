@@ -95,7 +95,7 @@ static inline int ccmp_decrypt(const uint8_t tk[16], uint8_t *f, size_t len, uin
 	*pn = (uint64_t)f[24] | (uint64_t)f[25] << 8 | (uint64_t)f[28] << 16 | (uint64_t)f[29] << 24 |
 	      (uint64_t)f[30] << 32 | (uint64_t)f[31] << 40;
 	ccmp_ccm(tk, f, *pn, f + 32, n, false, mic);
-	if (memcmp(mic, f + 32 + n, 8))
+	if (timingsafe_bcmp(mic, f + 32 + n, 8))
 		return -1;
 	memmove(f + 24, f + 32, n);
 	f[1] &= ~0x40;
@@ -153,7 +153,7 @@ static inline int64_t bip_verify(const uint8_t igtk[16], uint16_t keyid, const u
 	memcpy(b + 20, f + 24, len - 24 - 8);
 	memset(b + len - 12, 0, 8);
 	aes_cmac(igtk, b, len - 4, mac);
-	if (memcmp(mac, e + 10, 8))
+	if (timingsafe_bcmp(mac, e + 10, 8))
 		return -1;
 	for (int i = 5; i >= 0; i--)
 		ipn = ipn << 8 | e[4 + i];

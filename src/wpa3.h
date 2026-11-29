@@ -188,10 +188,12 @@ static inline void sae_pt_swap(sae_pt *a, sae_pt *b, uint64_t mask) {
         t = (a->y.v[i] ^ b->y.v[i]) & mask;
         a->y.v[i] ^= t, b->y.v[i] ^= t;
     }
+    const bool t = (a->inf ^ b->inf) & (mask & 1U);
+    a->inf ^= t, b->inf ^= t;
 }
 /* k * P: a Montgomery ladder over k + n or k + 2n, whichever has bit 256 as its top bit, so every scalar takes
    the same 256 add-and-double steps (an add on R0 + R1, a double on R0: sae_padd takes one path each time).
-   The ladder never meets infinity on this prime-order curve unless k is 0, 1, n - 2 or n - 1. */
+   The ladder meets infinity on this prime-order curve only when k is 0, 1, n - 2 or n - 1 (the swap carries it). */
 static inline void sae_pmul(const sae_curve *C, sae_pt *o, const sae_bn *k, const sae_pt *P) {
     sae_bn k1, k2;
     sae_pt r[2];
@@ -448,7 +450,8 @@ static inline int sae_put_confirm(sae_t *s, uint8_t *tx) {
 }
 
 /* the struct wifi_ft sae step: rx NULL starts with our commit (rx_len 1: with H2E); then each authentication
-   frame from the AP. Returns the length of the frame to send, 0 once the AP's confirm checks out, -1 to give up. */
+   frame from the AP. Returns the length of the frame to send, 0 once the AP's confirm checks out, -1 to give up
+   (the AP refused), -2 to drop the frame: a forged or stray frame must not end the exchange. */
 static inline int sae_step(void *arg, const uint8_t *rx, size_t rx_len, uint8_t *tx, size_t cap) {
     sae_t *s = arg;
     if (cap < 6 + 3 + sizeof(s->token) + 96) return -1;
@@ -466,7 +469,7 @@ static inline int sae_step(void *arg, const uint8_t *rx, size_t rx_len, uint8_t 
         s->state = 1;
         return sae_put_commit(s, tx);
     }
-    if (rx_len < 4) return -1;
+    if (rx_len < 4) return -2;
     const uint16_t seq = (uint16_t)(rx[0] | rx[1] << 8), st = (uint16_t)(rx[2] | rx[3] << 8);
     const uint8_t *b = rx + 4;
     const size_t n = rx_len - 4;
@@ -474,33 +477,34 @@ static inline int sae_step(void *arg, const uint8_t *rx, size_t rx_len, uint8_t 
         const uint8_t *tk = b + 2;
         size_t tl = n > 2 ? n - 2 : 0;
         if (s->h2e) { /* in a container element */
-            if (tl < 4 || tk[0] != 255 || tk[2] != 93 || tk[1] < 2 || tk[1] + 2U > tl) return -1;
+            if (tl < 4 || tk[0] != 255 || tk[2] != 93 || tk[1] < 2 || tk[1] + 2U > tl) return -2;
             tl = tk[1] - 1U;
             tk += 3;
         }
-        if (!tl || tl > sizeof(s->token) - 2 || s->token_len) return -1;
+        if (!tl || tl > sizeof(s->token) - 2 || s->token_len) return -2;
         memcpy(s->token, tk, tl);
         s->token_len = tl;
         return sae_put_commit(s, tx);
     }
     if (st != (seq == 1 && s->h2e ? 126 : 0)) return -1; /* 77: the AP wants a group other than 19 */
     if (seq == 1 && s->state == 1) {
-        if (sae_process_commit(s, b, n)) return -1;
+        if (sae_process_commit(s, b, n)) return -2;
         s->state = 2;
         s->sc = 1;
         return sae_put_confirm(s, tx);
     }
     if (seq == 1 && s->state == 2) { /* the AP sent its commit again: our confirm got lost */
-        if (n < 2 + 96 || memcmp(b + 2, s->peer_c, 96) || s->sc == 0xffff) return -1;
+        if (n < 2 + 96 || memcmp(b + 2, s->peer_c, 96)) return -2;
+        if (s->sc == 0xffff) return -1;
         s->sc++;
         return sae_put_confirm(s, tx);
     }
     if (seq == 2 && s->state == 2 && n >= 2 + 32) {
         uint8_t c[32];
         sae_confirm(s, (uint16_t)(b[0] | b[1] << 8), false, c);
-        return memcmp(c, b + 2, 32) ? -1 : 0;
+        return timingsafe_bcmp(c, b + 2, 32) ? -2 : 0;
     }
-    return -1;
+    return -2;
 }
 
 #endif /* WPA3_H */

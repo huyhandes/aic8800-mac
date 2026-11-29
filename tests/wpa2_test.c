@@ -43,6 +43,7 @@ static size_t frame(uint8_t *f, uint16_t info, uint8_t replay, uint8_t anonce, c
 	k[0] = 2; k[1] = (uint8_t)(info >> 8); k[2] = (uint8_t)info;
 	k[12] = replay;
 	memset(k + 13, anonce, 32);
+	k[61] = gtk_byte; /* Key RSC, little-endian */
 	k[93] = 0; k[94] = (uint8_t)kd_len;
 	memcpy(k + 95, kd, kd_len);
 	if (ptk)
@@ -74,12 +75,12 @@ static void test_ft(void)
 	assert(!memcmp(ptk, k_ft_ptk, 48));
 
 	/* FTE with R1KH, GTK (wrapped under the KEK) and R0KH subelements: the MIC ignores its own field */
-	uint8_t fte[2 + 82 + 8 + 2 + 11 + 24 + 6] = { 55, sizeof(fte) - 2, 0, 3 }, gtk[16], k[16], idx, len;
+	uint8_t fte[2 + 82 + 8 + 2 + 11 + 24 + 6] = { 55, sizeof(fte) - 2, 0, 3 }, gtk[16], k[16], idx, len, rsc[6];
 	const uint8_t rsne[4] = { 48, 2, 1, 0 }, mde[5] = { 54, 3, 0x34, 0x12, 1 };
 	uint8_t *e = fte + 84, mic[16], mic2[16];
 	size_t wl = 24;
 	e[0] = 1; e[1] = 6; memcpy(e + 2, r1kh, 6); e += 8;
-	e[0] = 2; e[1] = 11 + 24; e[2] = 1; e[4] = 16;
+	e[0] = 2; e[1] = 11 + 24; e[2] = 1; e[4] = 16; e[5] = 0x21; e[10] = 0x43; /* RSC */
 	memset(gtk, 0x5a, 16);
 	assert(CCSymmetricKeyWrap(kCCWRAPAES, CCrfc3394_iv, CCrfc3394_ivLen, ptk + 16, 16, gtk, 16, e + 13, &wl) ==
 	       kCCSuccess && wl == 24);
@@ -90,8 +91,9 @@ static void test_ft(void)
 	assert(ft_mic(ptk, sta, r1kh, 6, rsne, mde, fte, mic2) == 0 && !memcmp(mic, mic2, 16));
 	assert(ft_mic(ptk, sta, r1kh, 5, rsne, mde, fte, mic2) == 0 && memcmp(mic, mic2, 16));
 	assert(ft_sub(fte, 1) == fte + 84 && ft_sub(fte, 3)[2] == 'n' && !ft_sub(fte, 4));
-	assert(ft_gtk(ptk + 16, ft_sub(fte, 2), &idx, k, &len) == 0 && idx == 1 && len == 16 && !memcmp(k, gtk, 16));
-	assert(ft_gtk(ptk, ft_sub(fte, 2), &idx, k, &len) != 0); /* wrong KEK */
+	assert(ft_gtk(ptk + 16, ft_sub(fte, 2), &idx, k, &len, rsc) == 0 && idx == 1 && len == 16 && !memcmp(k, gtk, 16) &&
+	       rsc[0] == 0x21 && rsc[5] == 0x43);
+	assert(ft_gtk(ptk, ft_sub(fte, 2), &idx, k, &len, rsc) != 0); /* wrong KEK */
 	fte[1] = 90; /* a subelement running past the FTE is not returned */
 	assert(!ft_sub(fte, 3));
 }
@@ -156,6 +158,10 @@ static void test_ft_flow(void)
 	assert(out[48] == 3 && ft_mic(k_ft_ptk, sta, ap, 5, out, out + 40, out + 45, mic) == 0 && !memcmp(mic, out + 49, 16));
 	ies[45 + 52] ^= 1; /* not our SNonce */
 	assert(ft_reassoc_ie(&s, ies, il, out + 200, 100) < 0);
+	ies[45 + 52] ^= 1;
+	ies[il - 1] = '2'; /* another R0KH-ID than the one the PMK-R0 came from */
+	assert(ft_reassoc_ie(&s, ies, il, out, sizeof(out)) < 0 && s.r0kh_len == 4 && s.r0kh[3] == '1');
+	ies[il - 1] = '1';
 
 	/* reassociation response: MIC with seq 6, the GTK under the KEK */
 	memcpy(ft.resp, out, 45);
@@ -261,6 +267,23 @@ static void test_sae(void)
     assert(sae_process_commit(&a, k_sae_peer_commit, sizeof(k_sae_peer_commit)) == 0);
     assert(!memcmp(a.kck, k_sae_kck, 32) && !memcmp(a.pmk, k_sae_pmk, 32) && !memcmp(a.pmkid, k_sae_pmkid, 16));
     assert(sae_process_commit(&a, k_sae_local_commit, sizeof(k_sae_local_commit)) != 0); /* reflection */
+    { /* the ladder near infinity: (n - 1)P is -P, (n - 2)P is -2P */
+        sae_pt r, m, p2;
+        sae_bn k = a.C.n.m;
+        uint8_t x[64], y[64];
+        k.v[0] -= 1;
+        sae_pmul(&a.C, &r, &k, &a.pwe);
+        m = a.pwe;
+        sae_msub(&a.C.p, &m.y, &(sae_bn){ { 0 } }, &m.y);
+        sae_pt_put(&a.C, x, &r), sae_pt_put(&a.C, y, &m);
+        assert(!r.inf && !memcmp(x, y, 64));
+        k.v[0] -= 1;
+        sae_pmul(&a.C, &r, &k, &a.pwe);
+        sae_padd(&a.C, &p2, &a.pwe, &a.pwe);
+        sae_msub(&a.C.p, &p2.y, &(sae_bn){ { 0 } }, &p2.y);
+        sae_pt_put(&a.C, x, &r), sae_pt_put(&a.C, y, &p2);
+        assert(!r.inf && !memcmp(x, y, 64));
+    }
 
     /* two stations through sae_step: commits cross, confirms cross, both accept with one PMK */
     assert(sae_init(&a, k_sae_addr1, k_sae_addr2, ssid, 6, pw, strlen(pw)) == 0);
@@ -274,7 +297,7 @@ static void test_sae(void)
     assert(la == 38 && lb == 38 && !memcmp(a.pmk, b.pmk, 32) && !memcmp(a.pmkid, b.pmkid, 16));
     memcpy(rx, tb, 38);
     rx[10] ^= 1;
-    assert(sae_step(&a, rx, 38, ta, sizeof(ta)) == -1); /* a forged confirm */
+    assert(sae_step(&a, rx, 38, ta, sizeof(ta)) == -2); /* a forged confirm is dropped, the real one still counts */
     rx[10] ^= 1;
     assert(sae_step(&a, rx, 38, ta, sizeof(ta)) == 0);
     assert(sae_step(&b, ta, 38, tb, sizeof(tb)) == 0);
@@ -408,7 +431,7 @@ int main(void)
 	/* M3: a forged MIC is dropped, not fatal; the real one makes tptk the PTK and brings the GTK */
 	assert(RX(frame(f, PW | ACK | MIC | SEC | ENC, 4, 0xbb, zero, 0x11)) == 0);
 	assert(RX(frame(f, PW | ACK | MIC | SEC | ENC, 4, 0xbb, c.tptk, 0x11)) == 1 && kr && c.has_gtk);
-	assert(memcmp(c.ptk, c.tptk, 64) == 0 && c.gtk[0] == 0x11 && c.gtk_idx == 1);
+	assert(memcmp(c.ptk, c.tptk, 64) == 0 && c.gtk[0] == 0x11 && c.gtk_idx == 1 && c.gtk_rsc[0] == 0x11);
 	memcpy(ptk, c.ptk, 64);
 	assert(RX(frame(f, PW | ACK | MIC | SEC | ENC, 4, 0xbb, ptk, 0x11)) == 0);      /* replayed M3 */
 	assert(RX(frame(f, PW | ACK | MIC | SEC | ENC, 5, 0xbb, ptk, 0x11)) == 1 && !kr); /* resent M3: no reinstall */

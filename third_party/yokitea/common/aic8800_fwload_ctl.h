@@ -295,7 +295,7 @@ static inline int aic_lock_acquire(aic_lock_handle_t *lk,
     }
     aic_lock_init(lk);
 
-    int fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0644);
+    int fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0644); /* /var/tmp: a planted symlink must not be followed as root */
     if (fd < 0) {
         return -1;
     }

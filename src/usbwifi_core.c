@@ -14,6 +14,7 @@
 #include <net/if.h>
 #include <pthread.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -233,6 +234,9 @@ static void ev_disconnected(uint16_t reason) {
 /* Once a dongle is bound (threads, claimed interface) a fresh process is the only clean reset: exit
    and let the supervisor start a new worker (replug, wake, hard failure). */
 static void ev_gone(void) {
+    static atomic_flag once = ATOMIC_FLAG_INIT;
+    if (atomic_flag_test_and_set(&once))
+        for (;;) pause(); /* a second thread: calling exit() twice is undefined, the first one ends us */
     fprintf(stderr, "usbwifi: device gone, exiting\n");
     set_host_link(false);
     exit(1);

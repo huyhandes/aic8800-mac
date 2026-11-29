@@ -76,7 +76,7 @@ struct wifi_ft {
 	int (*reassoc_ie)(void *arg, const uint8_t *auth_resp_ie, size_t len, uint8_t *out, size_t cap); /* length or -1 */
 	/* WPA3-SAE instead of FT (the FT fields then unused): rx and tx start at the authentication transaction
 	   number; rx NULL asks for our first commit (rx_len 1 then: the AP takes hash-to-element). Returns the tx length, 0 once the AP's confirm checks out,
-	   -1 to give up. */
+	   -1 to give up, -2 to drop that frame and keep waiting. */
 	int (*sae)(void *arg, const uint8_t *rx, size_t rx_len, uint8_t *tx, size_t cap);
 	void *arg;
 	uint8_t resp[512];

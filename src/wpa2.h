@@ -353,6 +353,7 @@ typedef struct {
     uint8_t  gtk[WPA2_KEY_LEN];
     uint8_t  gtk_len;
     uint8_t  gtk_idx;
+    uint8_t  gtk_rsc[6]; /* the AP's group TX counter (Key RSC, little-endian): RX replay starts above it */
     uint8_t  rsn_ie[255]; /* M2 key data: the RSNE, and for FT-PSK also the MDE and FTE */
     uint8_t  rsn_ie_len;
     uint8_t  pairwise_cipher;
@@ -456,7 +457,7 @@ static inline int wpa2_build_eapol_reply(const wpa2_ctx_t *ctx,
 /* unwraps the GTK into ctx: 1 = a new one, 0 = the one we hold (installing it again would reset its RX
    replay counter, KRACK), -1 = does not unwrap */
 static inline int wpa2_take_gtk(wpa2_ctx_t *ctx, const uint8_t *kek, const uint8_t *kd, uint16_t kd_len,
-                                uint32_t *out_rsn) {
+                                const uint8_t rsc[6], uint32_t *out_rsn) {
     uint8_t gtk[sizeof(ctx->gtk)], gtk_len = 0U, gtk_idx = 0U;
     if (wpa2_extract_gtk(kek, kd, kd_len, &gtk_idx, gtk, &gtk_len, out_rsn) != 0) {
         return -1;
@@ -466,6 +467,7 @@ static inline int wpa2_take_gtk(wpa2_ctx_t *ctx, const uint8_t *kek, const uint8
     memcpy(ctx->gtk, gtk, gtk_len);
     ctx->gtk_len = gtk_len;
     ctx->gtk_idx = gtk_idx;
+    memcpy(ctx->gtk_rsc, rsc, 6U);
     ctx->has_gtk = true;
     return same ? 0 : 1;
 }
@@ -562,7 +564,7 @@ static inline int wpa2_handle_rx_eapol(wpa2_ctx_t *ctx,
     if (wpa2_compute_eapol_mic(key_ver, key, pdu, EAPOL_HDR_LEN + body_len, calc_mic) != 0) {
         return 0; /* unknown key version: unauthenticated, so dropped like a bad MIC */
     }
-    if (memcmp(calc_mic, &key_body[77], 16U) != 0 || (ctx->replay_set && replay <= ctx->last_replay)) {
+    if (timingsafe_bcmp(calc_mic, &key_body[77], 16U) != 0 || (ctx->replay_set && replay <= ctx->last_replay)) {
         return 0;
     }
     ctx->last_replay = replay;
@@ -574,7 +576,7 @@ static inline int wpa2_handle_rx_eapol(wpa2_ctx_t *ctx,
             return 0;
         }
         uint32_t rsn = 0U;
-        const int fresh = (is_enc && kd_len > 0U) ? wpa2_take_gtk(ctx, &ctx->tptk[16], &key_body[95], kd_len, &rsn) : -1;
+        const int fresh = (is_enc && kd_len > 0U) ? wpa2_take_gtk(ctx, &ctx->tptk[16], &key_body[95], kd_len, &key_body[61], &rsn) : -1;
         /* shortcut: an M3 without an RSNE passes, wpa_supplicant fails it; tighten if an AP is seen to omit it */
         if (ctx->expect_rsn && rsn && rsn != ctx->expect_rsn) {
             return -1; /* the AP's signed RSNE differs from the beacon we chose by: downgrade */
@@ -598,7 +600,7 @@ static inline int wpa2_handle_rx_eapol(wpa2_ctx_t *ctx,
 
     /* 3. Group Key Handshake M1: Pairwise=0, Ack=1, MIC=1, EncryptedKeyData=1 */
     if (is_enc && kd_len > 0U) {
-        const int fresh = wpa2_take_gtk(ctx, &ctx->ptk[16], &key_body[95], kd_len, NULL);
+        const int fresh = wpa2_take_gtk(ctx, &ctx->ptk[16], &key_body[95], kd_len, &key_body[61], NULL);
         if (fresh < 0) {
             return -1;
         }

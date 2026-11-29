@@ -105,6 +105,7 @@ static struct {
 	bool led_lit;
 } M;
 
+#define MGMT_Q_MAX 64 /* frames anyone can send: a flood must not grow these queues without end */
 static const u8 rfc1042[6] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00 };
 static const u8 bridge_tunnel[6] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0xf8 };
 static const u8 wmm_oui[4] = { 0x00, 0x50, 0xf2, 0x02 };
@@ -391,8 +392,9 @@ static void rx_one(struct sk_buff *skb, struct rxout *o)
 		}
 		if (!(st->flag & RX_FLAG_MIC_STRIPPED))
 			skb_trim(skb, skb->len - 8);
-	} else if (M.rsn && (M.ptk || M.txblock)) {
-		goto drop; /* keys are in place (or a rekey failed): plaintext data is not accepted */
+	} else if (M.rsn && (M.ptk || M.txblock) &&
+		   !(skb->len >= hl + 8 && !memcmp(skb->data + hl, rfc1042, 6) && get_unaligned_be16(skb->data + hl + 6) == ETH_P_PAE)) {
+		goto drop; /* keys are in place (or a rekey failed): only EAPOL, which its MIC guards, comes in plaintext */
 	}
 
 	p = skb->data + hl;
@@ -603,14 +605,14 @@ static void rx_mgmt(struct sk_buff *skb)
 		   an SA Query (mgmt_work_fn) whose silence ends the link */
 		if (!ieee80211_is_deauth(fc) && !ieee80211_is_disassoc(fc))
 			goto out;
-		if (len >= 26 && M.assoc && !M.saq_id && (c = skb_copy(skb, GFP_ATOMIC))) {
+		if (len >= 26 && M.assoc && !M.saq_id && skb_queue_len(&M.mgmt_q) < MGMT_Q_MAX && (c = skb_copy(skb, GFP_ATOMIC))) {
 			skb_queue_tail(&M.mgmt_q, c);
 			wiphy_work_queue(WIPHY(), &M.mgmt_work);
 		}
 		goto out;
 	}
 	if (ieee80211_is_auth(fc) && M.sae && len > 30 && le16_to_cpu(m->u.auth.auth_alg) == WLAN_AUTH_SAE &&
-	    (c = skb_copy(skb, GFP_ATOMIC))) {
+	    skb_queue_len(&M.sae_q) < MGMT_Q_MAX && (c = skb_copy(skb, GFP_ATOMIC))) {
 		skb_queue_tail(&M.sae_q, c);
 		complete(&M.jc);
 	} else if ((ieee80211_is_auth(fc) && M.jwant == IEEE80211_STYPE_AUTH) ||
@@ -632,7 +634,7 @@ static void rx_mgmt(struct sk_buff *skb)
 	} else if (ieee80211_is_action(fc) && len > 25 && M.assoc &&
 		   (m->u.action.category == WLAN_CATEGORY_BACK || m->u.action.category == WLAN_CATEGORY_RADIO_MEASUREMENT ||
 		    m->u.action.category == WLAN_CATEGORY_WNM || m->u.action.category == WLAN_CATEGORY_SA_QUERY) &&
-		   (c = skb_copy(skb, GFP_ATOMIC))) {
+		   skb_queue_len(&M.mgmt_q) < MGMT_Q_MAX && (c = skb_copy(skb, GFP_ATOMIC))) {
 		skb_queue_tail(&M.mgmt_q, c);
 		wiphy_work_queue(WIPHY(), &M.mgmt_work);
 	}
@@ -1035,6 +1037,7 @@ static void teardown(u16 reason, bool send)
 	memcpy(gtk, M.gtk, sizeof(gtk));
 	memset(M.gtk, 0, sizeof(M.gtk));
 	M.igtk_id = 0;
+	memset(M.igtk, 0, sizeof(M.igtk));
 	mutex_unlock(&tx_lock);
 	mutex_unlock(&rx_lock);
 
@@ -1422,7 +1425,14 @@ static int sae_auth(struct wifi_ft *s, bool h2e)
 			skb = skb_dequeue(&M.sae_q);
 		if (!skb)
 			continue;
-		n = s->sae(s->arg, skb->data + o, skb->len - o, f + o, sizeof(f) - o);
+		r = s->sae(s->arg, skb->data + o, skb->len - o, f + o, sizeof(f) - o);
+		if (r == -2) { /* forged or stray: send our frame again and keep waiting, on the same tries */
+			kfree_skb(skb);
+			r = -ETIMEDOUT;
+			continue;
+		}
+		n = r;
+		r = -ETIMEDOUT;
 		if (n < 0)
 			pr_info("mlme: SAE failed at transaction %u, status %u\n", le16_to_cpu(((struct ieee80211_mgmt *)skb->data)->u.auth.auth_transaction),
 				le16_to_cpu(((struct ieee80211_mgmt *)skb->data)->u.auth.status_code));
@@ -1557,7 +1567,7 @@ int rtwd_connect(const uint8_t bssid[6], uint16_t freq, const uint8_t *ssid, uin
 	/* torn down: rtw89 holds none of the retired keys now */
 	for (struct mkey *k = M.retired, *n; k; k = n) {
 		n = k->next;
-		kfree(k);
+		kfree_sensitive(k);
 	}
 	M.retired = NULL;
 	wiphy_unlock(WIPHY());
@@ -2132,10 +2142,16 @@ static int igtk_set(uint8_t idx, const uint8_t *key)
 int rtwd_add_key(bool pairwise, uint8_t idx, uint32_t cipher_suite, const uint8_t *key, uint8_t len)
 {
 	struct mkey *k, *old;
+	u64 rsc = 0;
 	int r;
 
 	if (cipher_suite == WLAN_CIPHER_SUITE_AES_CMAC)
 		return !pairwise && (idx == 4 || idx == 5) && len == 22 ? igtk_set(idx, key) : -EOPNOTSUPP;
+	if (!pairwise && len == 22) { /* a GTK then its RSC: group replay starts above the AP's counter */
+		for (int i = 5; i >= 0; i--)
+			rsc = rsc << 8 | key[16 + i];
+		len = 16;
+	}
 	if (cipher_suite != WLAN_CIPHER_SUITE_CCMP || len != 16 || (!pairwise && (idx < 1 || idx > 3)) ||
 	    (pairwise && idx))
 		return -EOPNOTSUPP;
@@ -2179,7 +2195,7 @@ int rtwd_add_key(bool pairwise, uint8_t idx, uint32_t cipher_suite, const uint8_
 		M.txblock = r && old; /* a failed rekey must not fall back to plaintext */
 	} else {
 		M.gtk[idx] = r ? NULL : k;
-		M.gtk_pn[idx] = 0; /* shortcut: GTK RSC from msg3 is not honoured, upgrade to close the replay window */
+		M.gtk_pn[idx] = rsc;
 	}
 	mutex_unlock(&tx_lock);
 	mutex_unlock(&rx_lock);
@@ -2190,7 +2206,7 @@ int rtwd_add_key(bool pairwise, uint8_t idx, uint32_t cipher_suite, const uint8_
 	k = NULL;
 out:
 	mutex_unlock(&op_lock);
-	kfree(k);
+	kfree_sensitive(k);
 	return r;
 }
 

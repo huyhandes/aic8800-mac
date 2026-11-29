@@ -420,6 +420,17 @@ static bool roam_check(io_connect_t conn, const wifi_status_t *st) {
     return true;
 }
 
+/* a CCMP GTK goes with its RSC after it (as the IGTK carries its IPN), so group replay starts above it */
+static kern_return_t add_gtk(io_connect_t conn, const wpa2_ctx_t *c, uint8_t *hw_idx) {
+    uint8_t k[WPA2_KEY_LEN + 6U];
+    const uint8_t n = c->group_cipher == WIFI_CIPHER_CCMP && c->gtk_len == 16U ? 22U : c->gtk_len;
+    memcpy(k, c->gtk, c->gtk_len);
+    memcpy(k + c->gtk_len, c->gtk_rsc, 6U);
+    const kern_return_t kr = wifi_add_key(conn, c->gtk_idx, false, c->group_cipher, k, n, hw_idx);
+    memset(k, 0, sizeof(k));
+    return kr;
+}
+
 static int install_keys(io_connect_t conn, const wpa2_ctx_t *c, char *err_buf, size_t err_cap) {
     uint8_t hw_idx = 0U;
     kern_return_t kr = wifi_add_key(conn, 0U, true, c->pairwise_cipher, &c->ptk[32], 16U, &hw_idx);
@@ -430,7 +441,7 @@ static int install_keys(io_connect_t conn, const wpa2_ctx_t *c, char *err_buf, s
     }
     printf("      Installed PTK (hw_key_idx=%u)\n", hw_idx);
     if (c->has_gtk) {
-        kr = wifi_add_key(conn, c->gtk_idx, false, c->group_cipher, c->gtk, c->gtk_len, &hw_idx);
+        kr = add_gtk(conn, c, &hw_idx);
         if (kr != KERN_SUCCESS) {
             set_err(err_buf, err_cap, "Install GTK failed: 0x%08x", kr);
             fprintf(stderr, "error: install GTK failed: 0x%08x\n", kr);
@@ -1019,6 +1030,21 @@ static void sb_append_json_str(str_builder_t *sb, const char *s) {
                 sb_appendf(sb, "\\t");
             } else if (c < 0x20U) {
                 sb_appendf(sb, "\\u%04x", (unsigned int)c);
+            } else if (c >= 0x80U) {
+                /* an SSID is any 32 bytes: a byte outside valid UTF-8 goes out as U+00XX, or the app's
+                   JSONDecoder rejects the whole reply */
+                const int n = c >= 0xf5U ? -1 : c >= 0xf0U ? 3 : c >= 0xe0U ? 2 : c >= 0xc2U ? 1 : -1;
+                const unsigned char lo = c == 0xe0U ? 0xa0U : c == 0xf0U ? 0x90U : 0x80U;
+                const unsigned char hi = c == 0xedU ? 0x9fU : c == 0xf4U ? 0x8fU : 0xbfU;
+                int k = 0;
+                while (k < n && (k ? (p[k + 1] & 0xc0U) == 0x80U : p[1] >= lo && p[1] <= hi))
+                    k++;
+                if (n > 0 && k == n) {
+                    sb_appendf(sb, "%.*s", n + 1, (const char *)p);
+                    p += n;
+                } else {
+                    sb_appendf(sb, "\\u%04x", (unsigned int)c);
+                }
             } else {
                 sb_appendf(sb, "%c", (char)c);
             }
@@ -1143,7 +1169,10 @@ static void build_scan_json(const wifi_scan_list_t *list, char *out, size_t cap)
 
         sb_appendf(&sb, "%s{\"ssid\":", (i > 0U) ? "," : "");
         sb_append_json_str(&sb, hidden ? "" : ssid_str);
-        sb_appendf(&sb, ",\"hidden\":%s,\"bssid\":", hidden ? "true" : "false");
+        sb_appendf(&sb, ",\"ssid_hex\":\"");
+        for (uint8_t k = 0U; !hidden && k < b->ssid_len; ++k)
+            sb_appendf(&sb, "%02x", b->ssid[k]); /* the raw bytes for CONNECT_HEX: "ssid" may have escaped some */
+        sb_appendf(&sb, "\",\"hidden\":%s,\"bssid\":", hidden ? "true" : "false");
         sb_append_json_str(&sb, bssid_str);
         sb_appendf(&sb, ",\"freq\":%u,\"rssi\":%d,\"sec\":", b->freq, (int)b->rssi);
         sb_append_json_str(&sb, sec_str);
@@ -1190,7 +1219,7 @@ static bool dispatch_daemon_cmd_sync(const daemon_pending_cmd_t *req, char *repl
 
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += 25;
+    ts.tv_sec += 45; /* a CONNECT (scan, SAE, association retries, 4-way) can pass 25 s */
     int wrc = 0;
     while (!g_pending_cmd.done && g_keep_running && wrc == 0) {
         wrc = pthread_cond_timedwait(&g_req_done_cond, &g_req_wait_lock, &ts);
@@ -1503,8 +1532,7 @@ static bool run_rekey_loop(io_connect_t conn,
                     }
                     if (gtk_rekey && wpa_ctx->has_gtk) {
                         uint8_t hw_idx = 0U;
-                        (void)wifi_add_key(conn, wpa_ctx->gtk_idx, false, wpa_ctx->group_cipher,
-                                         wpa_ctx->gtk, wpa_ctx->gtk_len, &hw_idx);
+                        (void)add_gtk(conn, wpa_ctx, &hw_idx);
                     }
                     install_igtk(conn, wpa_ctx, rx_frame.data, rx_frame.len);
                 }
@@ -1530,6 +1558,7 @@ static bool handle_daemon_pending_command(io_connect_t conn,
         return false;
     }
     local = g_pending_cmd;
+    memset(g_pending_cmd.pass, 0, sizeof(g_pending_cmd.pass)); /* CMD_CONNECT keeps its own copy in g_active_pass */
     pthread_mutex_unlock(&g_req_wait_lock);
 
     char reply[IPC_BUF_SIZE];
