@@ -10,6 +10,7 @@ struct usb_interface *lkpi_usb_probe(int timeout_ms) { return NULL; }
 void lkpi_usb_remove(struct usb_interface *intf) {}
 void rtwd_led_init(struct ieee80211_hw *hw) {}
 void rtwd_led_set(struct ieee80211_hw *hw, bool on) {}
+void rtwd_regd_auto(struct ieee80211_hw *hw) {}
 
 static int set_key_ret, delivered;
 static void f_tx(struct ieee80211_hw *h, struct ieee80211_tx_control *c, struct sk_buff *s) { kfree_skb(s); }

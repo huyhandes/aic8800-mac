@@ -72,7 +72,7 @@ name with `-N` (`band-1`, `wifi-1.conf` and so on).
 | `roam` | `VeryHigh`, `High`, `Middle`, `Low`, `VeryLow`, `Disable` | Roaming Sensitivity. Default `VeryHigh`. |
 | `powersave` | `on`, `off` | Power Saving. Off by default for lower latency. |
 | `macrandom` | `on`, `off` | MAC Randomization per network (RTL8852BU). On unless the file says `off`. |
-| `country` | Two letters, such as `VN` | RTL8852BU TX power table. Default `US`, because the Realtek VN/ETSI table holds 5 GHz channels 112 to 128 to 7 dBm. |
+| `country` | `auto`, or two letters such as `VN` | RTL8852BU TX power tables. Default `auto`: FCC on 5 GHz, because the Realtek VN/ETSI table holds channels 112 to 128 to 7 dBm, and ETSI on 2.4 GHz, which gave more upload. Two letters use that country's tables on both bands. |
 | `chans` | Written by the daemon | Channels where the saved network was last seen, so a reconnect scans only those. |
 
 ## Uninstall

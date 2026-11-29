@@ -1073,6 +1073,8 @@ int lkpi80211_up(struct ieee80211_hw *hw);
 /* src/lkpi/rtw89_led.c */
 void rtwd_led_init(struct ieee80211_hw *hw);
 void rtwd_led_set(struct ieee80211_hw *hw, bool on);
+/* src/lkpi/rtw89_regd.c: ETSI TX power on 2.4 GHz, the hinted country's elsewhere */
+void rtwd_regd_auto(struct ieee80211_hw *hw);
 void lkpi80211_down(struct ieee80211_hw *hw);
 struct ieee80211_hw *wiphy_to_ieee80211_hw(struct wiphy *wiphy);
 void ieee80211_restart_hw(struct ieee80211_hw *hw);

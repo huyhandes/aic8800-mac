@@ -1199,8 +1199,12 @@ int rtwd_open(const struct rtwd_cb *cb, uint8_t mac[6], int timeout_ms, const ch
 		goto err;
 	M.l = hw_to_local(hw);
 	M.sta->lv = M.l->lv;
-	regulatory_hint(WIPHY(), country);
+	regulatory_hint(WIPHY(), country ? country : "US");
 	wiphy_lock(WIPHY());
+	if (!country) { /* auto: run the queued US hint now, then take ETSI on 2.4 GHz */
+		wiphy_work_flush(WIPHY(), &M.l->reg_work);
+		rtwd_regd_auto(hw);
+	}
 	rtwd_led_init(hw);
 	wiphy_unlock(WIPHY());
 	M.led_alive = true;

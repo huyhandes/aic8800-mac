@@ -19,7 +19,7 @@ struct rtwd_cb {
 };
 
 /* binds the first supported dongle, loads firmware, starts the radio; country: ISO alpha2 picking
-   the chip's TX-power table */
+   the chip's TX-power tables, NULL for FCC on 5 GHz and ETSI on 2.4 GHz */
 int rtwd_open(const struct rtwd_cb *cb, uint8_t mac[6], int timeout_ms, const char *country);
 /* console-user half of plug-in: switch any Realtek driver CD (0bda:1a2b) to Wi-Fi mode; 0 once none is left */
 int lkpi_usb_eject_cd(int timeout_ms);
