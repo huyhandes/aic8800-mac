@@ -1531,6 +1531,8 @@ int rtwd_connect(const uint8_t bssid[6], uint16_t freq, const uint8_t *ssid, uin
 	bool h2e = false;
 	u8 *p;
 	int r;
+	const u64 t0 = ktime_get_ns(); /* step times for the "associated" line, to find slow connects */
+	u64 tl, tn, ta, tx;
 
 	if (ssid_len > IEEE80211_MAX_SSID_LEN || rsn_len > 255 || (rsn_len && (rsn_len < 2 || rsn_ie[1] + 2u > rsn_len)) ||
 	    (re && (!ft->reassoc_ie || ft->auth_len > 255)))
@@ -1538,6 +1540,7 @@ int rtwd_connect(const uint8_t bssid[6], uint16_t freq, const uint8_t *ssid, uin
 	if (sae)
 		ft = NULL;
 	mutex_lock(&op_lock);
+	tl = ktime_get_ns();
 	r = -ENODEV;
 	if (!M.l)
 		goto out;
@@ -1771,6 +1774,7 @@ int rtwd_connect(const uint8_t bssid[6], uint16_t freq, const uint8_t *ssid, uin
 	M.l->ap = M.sta;
 	r = sta_move(IEEE80211_STA_NONE);
 	wiphy_unlock(WIPHY());
+	tn = ktime_get_ns();
 	if (r)
 		goto fail;
 
@@ -1804,6 +1808,7 @@ int rtwd_connect(const uint8_t bssid[6], uint16_t freq, const uint8_t *ssid, uin
 	}
 	if (r)
 		goto fail;
+	ta = ktime_get_ns();
 	wiphy_lock(WIPHY());
 	r = sta_move(IEEE80211_STA_AUTH);
 	wiphy_unlock(WIPHY());
@@ -1938,6 +1943,7 @@ int rtwd_connect(const uint8_t bssid[6], uint16_t freq, const uint8_t *ssid, uin
 		ft->resp_len = M.jlen > o ? min_t(size_t, M.jlen - o, sizeof(ft->resp)) : 0;
 		memcpy(ft->resp, M.jbuf + o, ft->resp_len);
 	}
+	tx = ktime_get_ns();
 	wiphy_lock(WIPHY());
 	STA()->aid = le16_to_cpu(m->u.assoc_resp.aid) & 0x3fff;
 	r = sta_move(IEEE80211_STA_ASSOC);
@@ -1971,8 +1977,11 @@ int rtwd_connect(const uint8_t bssid[6], uint16_t freq, const uint8_t *ssid, uin
 		M.authorized = true;
 	}
 	wiphy_unlock(WIPHY());
-	pr_info("mlme: associated aid %u, %u MHz width %d, ht %d vht %d he %d nss %d%s\n", STA()->aid, freq,
-		cd.width, !!htc, !!vhtc, !!hec, ls->rx_nss, re ? " (FT reassociation)" : ft ? " (FT)" : "");
+	pr_info("mlme: associated aid %u, %u MHz width %d, ht %d vht %d he %d nss %d%s, ms lock %u sta %u auth %u assoc %u post %u\n",
+		STA()->aid, freq, cd.width, !!htc, !!vhtc, !!hec, ls->rx_nss,
+		re ? " (FT reassociation)" : ft ? " (FT)" : "", (unsigned)((tl - t0) / 1000000),
+		(unsigned)((tn - tl) / 1000000), (unsigned)((ta - tn) / 1000000), (unsigned)((tx - ta) / 1000000),
+		(unsigned)((ktime_get_ns() - tx) / 1000000));
 	mutex_unlock(&op_lock);
 	return 0;
 

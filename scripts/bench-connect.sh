@@ -16,7 +16,8 @@ for r in $(seq 1 "$N"); do
   for _ in {1..50}; do [[ -z "$(ip4)" ]] && break; sleep 0.1; done
   start=$(now)
   # stamp each daemon log line with seconds since start
-  tail -n0 -F "$LOG" 2>/dev/null | perl -MTime::HiRes=time -ne "BEGIN{\$|=1} printf \"  +%5.2fs %s\", time-$start, \$_ unless /^aic8800: rx/" &
+  # tail runs in front: a killed tail ends perl, while a killed perl leaves tail until the next log line
+  tail -n0 -F "$LOG" 2>/dev/null > >(perl -MTime::HiRes=time -ne "BEGIN{\$|=1} printf \"  +%5.2fs %s\", time-$start, \$_ unless /^aic8800: rx/") &
   tp=$!
   cmd RECONNECT >/dev/null
   t_ip=""; t_ping=""
