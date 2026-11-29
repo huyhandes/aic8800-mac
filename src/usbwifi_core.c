@@ -475,8 +475,8 @@ kern_return_t wifi_start_scan(io_connect_t conn, const uint8_t *ssid, uint8_t ss
     return rc == 0 ? KERN_SUCCESS : rc == -EBUSY ? kIOReturnBusy : kIOReturnError;
 }
 
-void wifi_abort_scan(void) {
-    if (g.started && drv->scan_abort) drv->scan_abort();
+bool wifi_abort_scan(void) {
+    return g.started && drv->scan_abort && drv->scan_abort();
 }
 
 kern_return_t wifi_get_scan_results(io_connect_t conn, wifi_scan_list_t *o) {

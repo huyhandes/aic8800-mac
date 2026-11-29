@@ -112,8 +112,9 @@ struct wifi_drv {
 	int (*roam_hint)(uint16_t freqs[8], uint8_t bssid[6], bool *btm);
 	/* connect() with 802.11r FT-PSK or WPA3-SAE (struct wifi_ft) */
 	int (*ft_connect)(const struct wifi_connect_params *p, struct wifi_ft *ft);
-	/* optional: stop the running scan; scan_done(true) has run when this returns. NULL: scans run to the end */
-	void (*scan_abort)(void);
+	/* optional: stop the running scan; scan_done(true) has run when this returns. false: no scan was running.
+	   NULL: scans run to the end */
+	bool (*scan_abort)(void);
 };
 
 extern const struct wifi_drv wifi_drv_aic8800, wifi_drv_rtw89;
