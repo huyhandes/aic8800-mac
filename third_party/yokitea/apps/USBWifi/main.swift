@@ -218,6 +218,9 @@ final class Adapter {
     var isScanning = false
     var networks: [ScanBss] = []
     var message: String?
+    /// a command sent and not answered yet ("DISCONNECT", "POWERSAVE on", "JOIN <ssid>"): behind a scan the daemon
+    /// answers ~5 s later, so the menu shows the result at once
+    var pending: String?
     var pendingAutoScan = false
     var wasReady = false
     var popAfterScan = false
@@ -249,6 +252,71 @@ private final class NetChoice {
     init(_ adapter: Adapter, _ bss: ScanBss) { self.adapter = adapter; self.bss = bss }
 }
 
+/// a menu row drawn by hand: NSMenu closes after a click on a plain item, never after a click on an item's view.
+/// Matches a native row on macOS 26+: 24 pt tall, text at 30 pt when a sibling is checked (16 pt otherwise),
+/// no item image (native rows do not draw it either)
+private final class RowView: NSView {
+    private static let font = NSFont.menuFont(ofSize: 0)
+    private static let check = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+
+    static func make(_ title: String, key: String) -> RowView {
+        let w = (title as NSString).size(withAttributes: [.font: font]).width
+        let v = RowView(frame: NSRect(x: 0, y: 0, width: ceil(w) + (key.isEmpty ? 46 : 86), height: 24))
+        v.autoresizingMask = .width
+        return v
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let item = enclosingMenuItem else { return }
+        let lit = item.isHighlighted && item.isEnabled
+        if lit {
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 6, yRadius: 6).fill()
+        }
+        let color: NSColor = !item.isEnabled ? .disabledControlTextColor : lit ? .selectedMenuItemTextColor : .labelColor
+        let attrs: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: color]
+        let textH = (item.title as NSString).size(withAttributes: attrs).height
+        if item.state == .on, let c = Self.check {
+            let r = NSRect(x: 11, y: floor((bounds.height - c.size.height) / 2), width: c.size.width, height: c.size.height)
+            NSImage(size: r.size, flipped: false) { b in
+                c.draw(in: b)
+                color.set()
+                b.fill(using: .sourceAtop)
+                return true
+            }.draw(in: r)
+        }
+        let checked = item.menu?.items.contains { $0.state == .on } ?? false
+        (item.title as NSString).draw(at: NSPoint(x: checked ? 30 : 16, y: floor((bounds.height - textH) / 2)),
+                                      withAttributes: attrs)
+        if !item.keyEquivalent.isEmpty { /* the native "⌘R" hint, right-aligned */
+            let k = "⌘" + item.keyEquivalent.uppercased() as NSString
+            let ka: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: lit ? color : .tertiaryLabelColor]
+            k.draw(at: NSPoint(x: bounds.width - 16 - k.size(withAttributes: ka).width,
+                               y: floor((bounds.height - textH) / 2)), withAttributes: ka)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) { press() }
+
+    /* the menu hands keys to the highlighted view only when it takes first responder; Return then acts like a click */
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 36 || event.keyCode == 76 { press() } else { super.keyDown(with: event) }
+    }
+
+    @discardableResult private func press() -> Bool {
+        guard let item = enclosingMenuItem, item.isEnabled, let action = item.action else { return false }
+        return NSApp.sendAction(action, to: item.target, from: item)
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .menuItem }
+    override func accessibilityLabel() -> String? { enclosingMenuItem?.title }
+    override func accessibilityValue() -> Any? { enclosingMenuItem?.state == .on ? 1 : 0 }
+    override func accessibilityPerformPress() -> Bool { press() }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
@@ -259,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var waveStep = 0
     private var daemonOffline = true
     private var reopening = false
+    private var menuOpen = false
     private var adapters: [Int: Adapter] = [:] /* by slot */
 
     private var sortedAdapters: [Adapter] { adapters.values.sorted { $0.slot < $1.slot } }
@@ -283,8 +352,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pollTimer = nil
     }
 
-    /// NSMenu closes on every click; reopen it so a toggle or a pick shows its result in place
+    /// a click on a RowView leaves the menu open; a key press (Return, ⌘R) closes it, so reopen it then
     private func keepMenuOpen() {
+        if menuOpen { rebuildMenu(); return }
         reopening = true
         openMenu()
     }
@@ -297,6 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === self.menu else { return }
+        menuOpen = true
         pollStatus()
         // no scan on a reopen: it would land on a connect just started and delay it
         if reopening { reopening = false; rebuildMenu(); return }
@@ -307,6 +378,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             triggerScan(a)
         }
         rebuildMenu()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === self.menu { menuOpen = false }
     }
 
     /// slots that have a worker socket right now
@@ -436,9 +511,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func sendSimpleAction(_ a: Adapter, _ cmd: String, timeoutSec: Int = 10) {
+        a.pending = cmd
         ioQueue.async { [weak self] in
             let res = sendDaemonCommand(a.sock, cmd, timeoutSec: timeoutSec)
             DispatchQueue.main.async {
+                if a.pending == cmd { a.pending = nil }
                 switch res {
                 case .success(let data):
                     if let resp = try? JSONDecoder().decode(BasicResponse.self, from: data) {
@@ -459,7 +536,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ssidHex = hexEncode(ssid)
         let passHex = (passphrase != nil && !passphrase!.isEmpty) ? hexEncode(passphrase!) : "-"
         let saveFlag = save ? 1 : 0
+        let tag = "JOIN \(ssid)"
         a.message = nil
+        a.pending = tag
         updateIconAndTitle()
         rebuildMenu()
 
@@ -467,6 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             /* longer than the daemon's own 25 s limit, so its timeout reply arrives instead of a socket error */
             let res = sendDaemonCommand(a.sock, "CONNECT_HEX \(ssidHex) \(passHex) \(saveFlag)", timeoutSec: 40)
             DispatchQueue.main.async {
+                if a.pending == tag { a.pending = nil }
                 switch res {
                 case .success(let data):
                     guard let resp = try? JSONDecoder().decode(BasicResponse.self, from: data) else {
@@ -477,13 +557,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         let err = resp.error ?? "Connection failed"
                         a.message = err
                         if err == "Wrong password", let sec = keychainSec {
-                            keychainDelete(ssid)
+                            DispatchQueue.global(qos: .userInitiated).async { keychainDelete(ssid) }
                             a.message = "Wrong saved password for \"\(ssid)\""
+                            self?.menu.cancelTracking() /* a dialog under an open menu gets no clicks */
                             self?.promptForPassword(a, ssid: ssid, secLabel: sec, allowEditSsid: false)
                         }
                     } else {
                         a.message = nil
-                        if save, let p = passphrase, !p.isEmpty { keychainSave(ssid, p) }
+                        if save, let p = passphrase, !p.isEmpty { DispatchQueue.global(qos: .userInitiated).async { keychainSave(ssid, p) } }
                     }
                 case .failure(let err):
                     a.message = err.localizedDescription
@@ -568,10 +649,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    private func actionItem(_ title: String, _ sel: Selector, _ obj: Any?, key: String = "") -> NSMenuItem {
+    /// stay: a click keeps the menu open (a RowView); leave it off for items that open a window or quit
+    private func actionItem(_ title: String, _ sel: Selector, _ obj: Any?, key: String = "", stay: Bool = false) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: sel, keyEquivalent: key)
         item.target = self
         item.representedObject = obj
+        if stay { item.view = RowView.make(title, key: key) }
         return item
     }
 
@@ -580,6 +663,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func sync(_ dst: NSMenu, _ src: NSMenu) {
         let same = dst.items.count == src.items.count && zip(dst.items, src.items).allSatisfy {
             $0.isSeparatorItem == $1.isSeparatorItem && ($0.submenu == nil) == ($1.submenu == nil)
+                && ($0.view == nil) == ($1.view == nil) && $0.isHidden == $1.isHidden
         }
         guard same else {
             let items = src.items
@@ -598,6 +682,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             d.isEnabled = s.isEnabled
             d.state = s.state
             d.image = s.image
+            d.view?.needsDisplay = true /* a RowView draws from its item */
             if let ds = d.submenu, let ss = s.submenu { sync(ds, ss) }
         }
     }
@@ -623,7 +708,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
-        let loginItem = actionItem("Launch at Login", #selector(onToggleLogin), nil)
+        let loginItem = actionItem("Launch at Login", #selector(onToggleLogin), nil, stay: true)
         loginItem.state = isLoginAgentEnabled() ? .on : .off
         menu.addItem(loginItem)
         menu.addItem(actionItem("Open Wi-Fi Log", #selector(onOpenLog), nil))
@@ -640,6 +725,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if !st.lmac_ready {
             menu.addItem(disabledInfoItem("\(ind)Initializing Adapter… (\(st.bsd))", bold: !multi))
+        } else if a.pending == "DISCONNECT" {
+            menu.addItem(disabledInfoItem("\(ind)Disconnecting… (\(st.bsd))", bold: !multi))
+        } else if let p = a.pending, p.hasPrefix("JOIN ") {
+            menu.addItem(disabledInfoItem("\(ind)Connecting to \(p.dropFirst(5))… (\(st.bsd))", bold: !multi))
         } else if st.connecting {
             menu.addItem(disabledInfoItem("\(ind)Connecting… (\(st.bsd))", bold: !multi))
         } else if st.associated && st.link_up {
@@ -667,16 +756,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if !multi { menu.addItem(NSMenuItem.separator()) }
         if st.associated || st.connecting {
-            menu.addItem(actionItem("\(ind)Disconnect", #selector(onDisconnect(_:)), a))
+            let it = actionItem("\(ind)Disconnect", #selector(onDisconnect(_:)), a, stay: true)
+            it.isEnabled = a.pending != "DISCONNECT"
+            menu.addItem(it)
         }
         if !st.saved_ssid.isEmpty {
-            menu.addItem(actionItem("\(ind)Forget \"\(st.saved_ssid)\"", #selector(onForget(_:)), a))
+            let it = actionItem("\(ind)Forget \"\(st.saved_ssid)\"", #selector(onForget(_:)), a, stay: true)
+            it.isEnabled = a.pending != "FORGET"
+            menu.addItem(it)
         }
         if let pref = st.band_pref { /* each dongle keeps its own, applied at its next connect */
             let bands = NSMenu()
             bands.autoenablesItems = false
             for (title, v) in [("Auto", "auto"), ("5 GHz", "5"), ("2.4 GHz", "2.4")] {
-                let it = actionItem(title, #selector(onChoice(_:)), Choice(a, "BAND \(v)"))
+                let it = actionItem(title, #selector(onChoice(_:)), Choice(a, "BAND \(v)"), stay: true)
                 it.state = pref == v ? .on : .off
                 bands.addItem(it)
             }
@@ -685,12 +778,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(sub)
         }
         if let ps = st.power_save { /* off by default: less heat and power, but higher latency */
-            let it = actionItem("\(ind)Power Saving", #selector(onPowerSave(_:)), a)
-            it.state = ps ? .on : .off
+            let it = actionItem("\(ind)Power Saving", #selector(onPowerSave(_:)), a, stay: true)
+            let want = a.pending.flatMap { $0.hasPrefix("POWERSAVE ") ? $0 == "POWERSAVE on" : nil }
+            it.state = (want ?? ps) ? .on : .off
             menu.addItem(it)
         }
         if let mr = st.mac_random { /* a per-network address, applied at the next connect */
-            let it = actionItem("\(ind)MAC Randomization", #selector(onMacRandom(_:)), a)
+            let it = actionItem("\(ind)MAC Randomization", #selector(onMacRandom(_:)), a, stay: true)
             it.state = mr ? .on : .off
             menu.addItem(it)
         }
@@ -698,7 +792,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let levels = NSMenu()
             levels.autoenablesItems = false
             for v in ["VeryHigh", "High", "Middle", "Low", "VeryLow", "Disable"] {
-                let it = actionItem(v, #selector(onChoice(_:)), Choice(a, "ROAM \(v)"))
+                let it = actionItem(v, #selector(onChoice(_:)), Choice(a, "ROAM \(v)"), stay: true)
                 it.state = roam == v ? .on : .off
                 levels.addItem(it)
             }
@@ -720,15 +814,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let scanItem = actionItem(a.isScanning ? "Scanning Networks…" : "Scan Networks", #selector(onScan(_:)), a,
-                                  key: multi ? "" : "r")
+                                  key: multi ? "" : "r", stay: true)
         scanItem.isEnabled = !a.isScanning
+        if !multi { /* the menu skips view items when it matches ⌘R; a hidden plain item before Scan takes it */
+            let k = actionItem(scanItem.title, #selector(onScan(_:)), a, key: "r")
+            k.isEnabled = scanItem.isEnabled
+            k.isHidden = true
+            k.allowsKeyEquivalentWhenHidden = true
+            nets.addItem(k)
+        }
         nets.addItem(scanItem)
 
         if a.networks.isEmpty && !a.isScanning {
             nets.addItem(disabledInfoItem("  No networks scanned yet"))
         } else {
             for bss in a.networks {
-                let netItem = actionItem(bss.ssid, #selector(onSelectNetwork(_:)), NetChoice(a, bss))
+                let netItem = actionItem(bss.ssid, #selector(onSelectNetwork(_:)), NetChoice(a, bss), stay: true)
                 netItem.state = (st.associated && st.ssid == bss.ssid) ? .on : .off
                 let sym = bss.open ? "wifi" : "lock.fill"
                 if let icon = NSImage(systemSymbolName: sym, accessibilityDescription: bss.sec) {
@@ -756,7 +857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // the keychain password is shared by every adapter; keep it while another one still uses the network
         if let s = a.status?.saved_ssid, !s.isEmpty,
            !sortedAdapters.contains(where: { $0 !== a && $0.status?.saved_ssid == s }) {
-            keychainDelete(s)
+            ioQueue.async { keychainDelete(s) }
         }
         sendSimpleAction(a, "FORGET", timeoutSec: 8)
         keepMenuOpen()
@@ -770,12 +871,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keepMenuOpen()
             return
         }
-        if let pw = keychainPassword(bss.ssid) {
-            performConnect(c.adapter, ssid: bss.ssid, passphrase: pw, save: true, keychainSec: bss.sec)
-            keepMenuOpen()
-            return
+        /* off the main thread: a keychain access prompt (new app signature) waits for typing, and a blocked
+           main thread keeps the open menu holding the keyboard; a click on the prompt closes the menu */
+        ioQueue.async { [weak self] in
+            let pw = keychainPassword(bss.ssid)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if let pw = pw {
+                    self.performConnect(c.adapter, ssid: bss.ssid, passphrase: pw, save: true, keychainSec: bss.sec)
+                    self.keepMenuOpen()
+                    return
+                }
+                self.menu.cancelTracking() /* the row kept the menu open; a password dialog under it gets no clicks */
+                RunLoop.main.perform { self.promptForPassword(c.adapter, ssid: bss.ssid, secLabel: bss.sec, allowEditSsid: false) }
+            }
         }
-        promptForPassword(c.adapter, ssid: bss.ssid, secLabel: bss.sec, allowEditSsid: false)
     }
 
     @objc private func onJoinHidden(_ sender: NSMenuItem) {
@@ -793,7 +903,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? "Join Wi-Fi Network\(via)"
             : "Connect to \"\(ssid)\"\(via)"
         alert.informativeText = allowEditSsid
-            ? "Enter the network SSID and optional WPA2 passphrase (leave password blank for Open):"
+            ? "Enter the Wi-Fi name and password. Leave the password blank for an open network."
             : "Security: \(secLabel)"
         alert.addButton(withTitle: "Join")
         alert.addButton(withTitle: "Cancel")
@@ -805,7 +915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var ssidField: NSTextField?
         if allowEditSsid {
             let f = NSTextField(frame: NSRect(x: 0, y: y, width: 290, height: 24))
-            f.placeholderString = "Network SSID"
+            f.placeholderString = "Wi-Fi name (SSID)"
             f.stringValue = ssid
             container.addSubview(f)
             ssidField = f
@@ -813,7 +923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let secField = NSSecureTextField(frame: NSRect(x: 0, y: y, width: 290, height: 24))
-        secField.placeholderString = allowEditSsid ? "Passphrase (8..63 chars, blank if open)" : "Password"
+        secField.placeholderString = "Password"
         container.addSubview(secField)
         y -= 28
 
@@ -833,12 +943,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !chosenSsid.isEmpty else { return }
 
         if !allowEditSsid && pass.count < 8 {
-            a.message = "Passphrase must be at least 8 characters"
+            a.message = "Password must be at least 8 characters"
             rebuildMenu()
             return
         }
         if !pass.isEmpty && (pass.count < 8 || pass.count > 63) {
-            a.message = "Passphrase must be 8..63 characters"
+            a.message = "Password must be 8..63 characters"
             rebuildMenu()
             return
         }
