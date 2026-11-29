@@ -293,17 +293,17 @@ static inline int aic_rx_chunk_to_eth_frames(const uint8_t *chunk,
     if ((mac[0] & 0x0FU) != 0x08U)
         return 0;
 
-    size_t hdr_len = 24U;
+    size_t hdr_len = (mac[1] & 0x03U) == 0x03U ? 30U : 24U; /* 4-address (WDS) frames carry addr4 */
     bool is_qos = ((mac[0] & 0x80U) == 0x80U);
-    bool is_htc = ((mac[1] & 0x80U) != 0U);
+    bool is_htc = is_qos && (mac[1] & 0x80U) != 0U; /* without QoS the Order bit is not HT Control */
     bool is_amsdu = false;
     meta.is_qos = is_qos;
 
     if (is_qos) {
         if (mac_len < hdr_len + 2U)
             return -1;
-        meta.tid = (uint8_t)(mac[24] & 0x0FU);
-        is_amsdu = ((mac[24] & 0x80U) != 0U);
+        meta.tid = (uint8_t)(mac[hdr_len] & 0x0FU);
+        is_amsdu = ((mac[hdr_len] & 0x80U) != 0U);
         hdr_len += 2U;
     }
     if (is_htc)

@@ -56,7 +56,7 @@ static struct {
     aic_lmac_cmd_matcher_t matcher;
 
     uint8_t mac[6], vif_idx, is_5g, sta_idx, qos;
-    volatile bool associated;
+    volatile bool associated, keyed; /* keyed: a pairwise key is in, so plaintext data other than EAPOL is dropped */
     uint32_t chip_id, lmac_ver, fw_features;
     uint8_t vendor_info;
     char fw_version[64];
@@ -132,11 +132,11 @@ static void reord_tick(void) {
 
 /* called with rx_lock held (from on_data_chunk) */
 static void on_eth(const uint8_t *eth, size_t len, const aic_rx_frame_meta_t *meta, void *ctx) {
-    (void)ctx;
     if (meta && meta->is_eapol) {
         ev->rx(eth, len, true);
         return;
     }
+    if (*(const bool *)ctx && a.keyed) return; /* sent in the clear after the PTK: injected */
     if (!meta || !meta->is_qos || len > AIC_DATA_BUF_MAX) { ev->rx(eth, len, false); return; }
     if (!meta->need_reord) {
         /* firmware says this TID has no BA session: anything buffered for it is stale */
@@ -175,15 +175,17 @@ static void log_rx_stats(void) {
 static void on_data_chunk(const uint8_t *chunk, size_t len, void *ctx) {
     (void)ctx;
     rxs.chunks++;
+    bool plain = false;
     if (len >= sizeof(aic_hw_rxhdr_t)) {
         aic_hw_rxhdr_t h;
         memcpy(&h, chunk, sizeof(h));
+        plain = h.hwvect.decr_status == AIC_RX_HD_DECR_UNENC;
         rxs.decr[h.hwvect.decr_status & 7]++;
         rxs.mpdu += h.flags_is_80211_mpdu;
         rxs.ga += h.hwvect.ga_frame;
     }
     pthread_mutex_lock(&rx_lock);
-    int n = aic_rx_chunk_to_eth_frames(chunk, len, a.rx_eth_scratch, sizeof(a.rx_eth_scratch), on_eth, NULL);
+    int n = aic_rx_chunk_to_eth_frames(chunk, len, a.rx_eth_scratch, sizeof(a.rx_eth_scratch), on_eth, &plain);
     pthread_mutex_unlock(&rx_lock);
     if (n > 0) rxs.emitted += (uint64_t)n; else if (n == 0) rxs.zero++; else rxs.err++;
 }
@@ -194,11 +196,16 @@ static void on_cfg_pkt(uint8_t type, const uint8_t *payload, size_t len, void *c
     aic_msg_rx_dispatch_t d;
     memset(&d, 0, sizeof(d));
     d.matcher = &a.matcher;
-    d.on_async_ind = on_async_ind;
     pthread_mutex_lock(&a.cmd_lock);
-    (void)aic_usb_handle_ctrl_pkt(&d, type, payload, (uint16_t)len);
+    const int rc = aic_usb_handle_ctrl_pkt(&d, type, payload, (uint16_t)len);
     if (d.matched_cmd_cfm || a.matcher.completed) pthread_cond_broadcast(&a.cmd_cond);
     pthread_mutex_unlock(&a.cmd_lock);
+    /* an indication runs outside cmd_lock: it reaches set_host_link (spawns ifconfig) and must not stall commands */
+    if (rc == AIC_MSG_RX_ASYNC_IND) {
+        aic_ipc_e2a_msg_hdr_t hdr;
+        memcpy(&hdr, payload, sizeof(hdr));
+        on_async_ind(d.last_msg_id, payload + sizeof(hdr), hdr.param_len, NULL);
+    }
     if (d.print_ptr && d.print_len > 0U && getenv("AICD_FWLOG")) {
         fprintf(stderr, "[fw] %.*s\n", (int)d.print_len, (const char *)d.print_ptr);
     }
@@ -289,6 +296,12 @@ static int send_cmd(uint16_t msg_id, uint16_t dest, const void *param, uint16_t 
     pthread_mutex_unlock(&a.cmd_serial);
     if (ret != 0 && getenv("AICD_DEBUG"))
         fprintf(stderr, "aic8800: cmd 0x%04x -> cfm 0x%04x failed (%d, usb=%d)\n", msg_id, cfm_id, ret, urc);
+    /* no CFM in 5 s: the firmware queue is wedged (Linux rwnx marks it crashed), and a late CFM would match the
+       next command with the same id. Restart the worker instead of carrying on */
+    if (ret == -ETIMEDOUT) {
+        fprintf(stderr, "aic8800: cmd 0x%04x got no confirm, restarting\n", msg_id);
+        ev->gone();
+    }
     return ret;
 }
 
@@ -434,7 +447,7 @@ static void on_async_ind(uint16_t id, const uint8_t *param, uint16_t len, void *
         if (!param || len < sizeof(aic_sm_disconnect_ind_t)) return;
         aic_sm_disconnect_ind_t ind;
         memcpy(&ind, param, sizeof(ind));
-        a.associated = false;
+        a.associated = a.keyed = false;
         reord_reset();
         fprintf(stderr, "aic8800: SM_DISCONNECT_IND reason=%u\n", ind.reason_code);
         ev->disconnected(ind.reason_code);
@@ -606,7 +619,7 @@ static int aic_connect(const struct wifi_connect_params *p) {
         (void)send_cmd(AIC_MM_KEY_DEL_REQ, AIC_TASK_MM, &d, sizeof(d), AIC_MM_KEY_DEL_CFM, NULL, 0, NULL);
     }
     a.n_hw_keys = 0;
-    a.associated = false;
+    a.associated = a.keyed = false;
     reord_reset();
 
     memset(&r, 0, sizeof(r));
@@ -636,7 +649,7 @@ static void aic_disconnect(uint16_t reason) {
         aic_me_set_control_port_req_t p = { a.sta_idx, 0 };
         (void)send_cmd(AIC_ME_SET_CONTROL_PORT_REQ, AIC_TASK_ME, &p, sizeof(p), AIC_ME_SET_CONTROL_PORT_CFM, NULL, 0, NULL);
     }
-    a.associated = false;
+    a.associated = a.keyed = false;
     reord_reset();
     aic_sm_disconnect_req_t d;
     d.reason_code = reason;
@@ -648,6 +661,7 @@ static int aic_add_key(bool pairwise, uint8_t idx, uint32_t cipher, const uint8_
     const uint8_t suite[4] = { cipher >> 24, cipher >> 16, cipher >> 8, cipher };
     aic_mm_key_add_req_t r;
     memset(&r, 0, sizeof(r));
+    if (!pairwise && cipher == 0x000FAC04U && len == 22) len = 16; /* drop the RSC: the firmware takes no counter */
     if (len > sizeof(r.key.array)) return -EINVAL;
     r.sta_idx = pairwise ? a.sta_idx : 0xFF;
     r.key_idx = pairwise ? 0 : idx;
@@ -662,6 +676,7 @@ static int aic_add_key(bool pairwise, uint8_t idx, uint32_t cipher, const uint8_
     int ret = send_cmd(AIC_MM_KEY_ADD_REQ, AIC_TASK_MM, &r, sizeof(r), AIC_MM_KEY_ADD_CFM, &cfm, sizeof(cfm), &l);
     if (ret) return ret;
     if (l < sizeof(cfm) || cfm.status != 0) return -EIO;
+    if (pairwise) a.keyed = true;
     bool known = false; /* GTK rekeys reuse the same hw slot */
     for (uint8_t i = 0; i < a.n_hw_keys; ++i) known |= a.hw_keys[i] == cfm.hw_key_idx;
     if (!known && a.n_hw_keys < sizeof(a.hw_keys)) a.hw_keys[a.n_hw_keys++] = cfm.hw_key_idx;

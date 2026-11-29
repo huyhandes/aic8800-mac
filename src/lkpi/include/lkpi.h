@@ -349,7 +349,9 @@ static inline void *kmalloc_array(size_t n, size_t s, gfp_t gfp) { return kcallo
 static inline void *krealloc(void *p, size_t n, gfp_t gfp) { return realloc(p, n); }
 static inline void kfree(const void *p) { free((void *)p); }
 static inline void kvfree(const void *p) { free((void *)p); }
-static inline void kfree_sensitive(const void *p) { free((void *)p); }
+size_t malloc_size(const void *p); /* <malloc/malloc.h> pulls in Mach types that clash with uuid_t */
+static inline void kfree_sensitive(const void *p)
+{ if (p) { memset((void *)p, 0, malloc_size(p)); __asm__ __volatile__("" : : "r"(p) : "memory"); } free((void *)p); }
 static inline void *kmemdup(const void *s, size_t n, gfp_t gfp)
 { void *p = malloc(n ? n : 1); if (p) memcpy(p, s, n); return p; }
 static inline void *vmalloc(size_t n) { return malloc(n ? n : 1); }
@@ -987,7 +989,6 @@ void kfree_skb(struct sk_buff *skb);
 #define dev_kfree_skb_irq(s) kfree_skb(s)
 #define consume_skb(s) kfree_skb(s)
 struct sk_buff *skb_copy(const struct sk_buff *skb, gfp_t gfp);
-struct sk_buff *skb_clone(struct sk_buff *skb, gfp_t gfp);
 int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail, gfp_t gfp);
 static inline unsigned int skb_headroom(const struct sk_buff *s) { return s->data - s->head; }
 static inline int skb_tailroom(const struct sk_buff *s) { return s->end - s->tail; }

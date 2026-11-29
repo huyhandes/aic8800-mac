@@ -103,10 +103,11 @@ clean:
 .PHONY: all clean
 
 # self-check (no root): WPA2 handshake and lkpi shim unit tests, then driver bring-up + scan against the plugged dongle
-check: build/usbwifid build/libusb-1.0.0.dylib build/wpa2_test build/reord_test build/aic_framing_test build/drv_contract_test build/kernel_test build/mac80211_test build/mlme_test build/regd_test
+check: build/usbwifid build/libusb-1.0.0.dylib build/wpa2_test build/reord_test build/aic_framing_test build/aic_cmd_test build/drv_contract_test build/kernel_test build/mac80211_test build/mlme_test build/regd_test
 	./build/wpa2_test
 	./build/reord_test
 	./build/aic_framing_test
+	./build/aic_cmd_test
 	./build/drv_contract_test
 	./build/kernel_test
 	./build/mac80211_test
@@ -123,6 +124,9 @@ build/reord_test: tests/reord_test.c src/rx_reord.h
 build/aic_framing_test: tests/aic_framing_test.c third_party/yokitea/common/aic8800_framing.h third_party/yokitea/common/aic8800_lmac.h third_party/yokitea/common/aic8800_abi.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(INC) $< -o $@
+build/aic_cmd_test: tests/aic_cmd_test.c src/aic8800/drv_aic8800.c $(YK_HDR)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(INC) $< -o $@ $(USB)
 build/drv_contract_test: tests/drv_contract_test.c src/usbwifi_core.c src/usbwifi_core.h src/wifi_drv.h src/wifi_ctl.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(INC) -DWIFI_RUN_DIR='"build/run"' $(filter %.c,$^) $(USB) -framework IOKit -o $@

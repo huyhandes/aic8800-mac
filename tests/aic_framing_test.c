@@ -56,6 +56,16 @@ int main(void) {
     assert(aic_rx_chunk_to_eth_frames(c, p + 7U, eth, sizeof(eth), NULL, NULL) == -1);
     assert(aic_rx_chunk_to_eth_frames(c, AIC_RX_HWHDR_LEN + 23U, eth, sizeof(eth), NULL, NULL) == -1);
     assert(aic_rx_chunk_to_eth_frames(c, p + 10U, eth, 15U, NULL, NULL) == -1);
+    /* the Order bit on a non-QoS frame is not HT Control; a 4-address QoS frame has QoS after addr4 */
+    p = chunk_hdr(c, 0x08, 0x82, AIC_RX_HD_DECR_CCMP128) + 8U;
+    memcpy(&c[p], llc, 8);
+    assert(aic_rx_chunk_to_eth_frames(c, p + 10U, eth, sizeof(eth), on_eth, NULL) == 1 && last_len == 16U);
+    p = chunk_hdr(c, 0x88, 0x03, AIC_RX_HD_DECR_CCMP128) + 6U;
+    c[p] = 0x05; /* TID 5, no A-MSDU */
+    p += 2U + 8U;
+    memcpy(&c[p], llc, 8); c[p + 8] = 'h'; c[p + 9] = 'i';
+    assert(aic_rx_chunk_to_eth_frames(c, p + 10U, eth, sizeof(eth), on_eth, NULL) == 1);
+    assert(last_len == 16U && last_eth[12] == 0x08 && last_eth[15] == 'i');
     /* a management frame is not data */
     chunk_hdr(c, 0x80, 0x00, 0);
     assert(aic_rx_chunk_to_eth_frames(c, 120U, eth, sizeof(eth), NULL, NULL) == 0);

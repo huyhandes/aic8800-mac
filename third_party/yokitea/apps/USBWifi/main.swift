@@ -32,6 +32,7 @@ struct WifiStatus: Decodable {
 
 struct ScanBss: Decodable {
     let ssid: String
+    let ssid_hex: String? /* the raw SSID bytes; "ssid" escapes bytes that are not UTF-8. Absent from older daemons */
     let hidden: Bool
     let freq: UInt32
     let rssi: Int
@@ -560,8 +561,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// keychainSec != nil: passphrase came from the keychain; if it is rejected, drop it and ask again.
-    private func performConnect(_ a: Adapter, ssid: String, passphrase: String?, save: Bool, keychainSec: String? = nil) {
-        let ssidHex = hexEncode(ssid)
+    private func performConnect(_ a: Adapter, ssid: String, passphrase: String?, save: Bool, keychainSec: String? = nil,
+                                ssidHex: String? = nil) {
+        let ssidHex = ssidHex ?? hexEncode(ssid)
         let passHex = (passphrase != nil && !passphrase!.isEmpty) ? hexEncode(passphrase!) : "-"
         let saveFlag = save ? 1 : 0
         let tag = "JOIN \(ssid)"
@@ -571,8 +573,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rebuildMenu()
 
         ioQueue.async { [weak self] in
-            /* longer than the daemon's own 25 s limit, so its timeout reply arrives instead of a socket error */
-            let res = sendDaemonCommand(a.sock, "CONNECT_HEX \(ssidHex) \(passHex) \(saveFlag)", timeoutSec: 40)
+            /* longer than the daemon's own 45 s limit, so its timeout reply arrives instead of a socket error */
+            let res = sendDaemonCommand(a.sock, "CONNECT_HEX \(ssidHex) \(passHex) \(saveFlag)", timeoutSec: 50)
             DispatchQueue.main.async {
                 if a.pending == tag { a.pending = nil }
                 switch res {
@@ -588,7 +590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             DispatchQueue.global(qos: .userInitiated).async { keychainDelete(ssid) }
                             a.message = "Wrong saved password for \"\(ssid)\""
                             self?.menu.cancelTracking() /* a dialog under an open menu gets no clicks */
-                            self?.promptForPassword(a, ssid: ssid, secLabel: sec, allowEditSsid: false)
+                            self?.promptForPassword(a, ssid: ssid, secLabel: sec, allowEditSsid: false, ssidHex: ssidHex)
                         }
                     } else {
                         a.message = nil
@@ -954,7 +956,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let c = sender.representedObject as? NetChoice else { return }
         let bss = c.bss
         if bss.open {
-            performConnect(c.adapter, ssid: bss.ssid, passphrase: nil, save: true)
+            performConnect(c.adapter, ssid: bss.ssid, passphrase: nil, save: true, ssidHex: bss.ssid_hex)
             keepMenuOpen()
             return
         }
@@ -965,12 +967,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if let pw = pw {
-                    self.performConnect(c.adapter, ssid: bss.ssid, passphrase: pw, save: true, keychainSec: bss.sec)
+                    self.performConnect(c.adapter, ssid: bss.ssid, passphrase: pw, save: true, keychainSec: bss.sec,
+                                        ssidHex: bss.ssid_hex)
                     self.keepMenuOpen()
                     return
                 }
                 self.menu.cancelTracking() /* the row kept the menu open; a password dialog under it gets no clicks */
-                RunLoop.main.perform { self.promptForPassword(c.adapter, ssid: bss.ssid, secLabel: bss.sec, allowEditSsid: false) }
+                RunLoop.main.perform {
+                    self.promptForPassword(c.adapter, ssid: bss.ssid, secLabel: bss.sec, allowEditSsid: false, ssidHex: bss.ssid_hex)
+                }
             }
         }
     }
@@ -980,7 +985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         promptForPassword(a, ssid: "", secLabel: "WPA2-PSK or Open", allowEditSsid: true)
     }
 
-    private func promptForPassword(_ a: Adapter, ssid: String, secLabel: String, allowEditSsid: Bool) {
+    private func promptForPassword(_ a: Adapter, ssid: String, secLabel: String, allowEditSsid: Bool, ssidHex: String? = nil) {
         NSApp.activate(ignoringOtherApps: true)
 
         let alert = NSAlert()
@@ -1043,7 +1048,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         performConnect(a,
                        ssid: chosenSsid,
                        passphrase: pass.isEmpty ? nil : pass,
-                       save: rememberCheck.state == .on)
+                       save: rememberCheck.state == .on,
+                       ssidHex: allowEditSsid ? nil : ssidHex)
     }
 
     private func loginAgentURL() -> URL {

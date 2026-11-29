@@ -96,8 +96,10 @@ plist() { # label, args...
 }
 # usbwifid runs one worker per plugged dongle (each adds its own "USB Wi-Fi N" service), plus the
 # AIC8800D80 firmware loader when $SUP/fw/aic8800D80 is installed
+# the log holds SSIDs and BSSIDs (a location history): admins only, which the app's "Open Wi-Fi Log" needs anyway.
+# Created before the job starts so launchd appends to it with this mode
+touch /var/log/com.usbwifi.wifi.log && chown root:admin /var/log/com.usbwifi.wifi.log && chmod 640 /var/log/com.usbwifi.wifi.log
 plist com.usbwifi.wifi "$BIN/usbwifid" --daemon
-chmod 644 /var/log/com.usbwifi.wifi.log 2>/dev/null || true # readable from the app's "Open Wi-Fi Log"
 
 # keep about one day of log: at boot and hourly, empty it once the last trim (the stamp's mtime) is 24 h old,
 # so a Mac that is off at any fixed hour still gets trimmed. In place, not newsyslog's rename: usbwifid's
