@@ -128,6 +128,9 @@ static void format_sec_str(uint32_t m, char *buf, size_t cap) {
     }
 }
 
+/* app requests (connect, disconnect, power save...) queued behind the running one: a menu scan yields to them */
+static int g_cmds_waiting;
+
 static int run_scan_and_wait(io_connect_t conn,
                              const uint8_t *ssid,
                              uint8_t ssid_len,
@@ -135,7 +138,8 @@ static int run_scan_and_wait(io_connect_t conn,
                              int n_freqs,
                              wifi_scan_list_t *out_list,
                              char *err_buf,
-                             size_t err_cap) {
+                             size_t err_cap,
+                             bool yield) {
     memset(out_list, 0, sizeof(*out_list)); /* a SIGTERM before the first poll leaves no results, not stack garbage */
     kern_return_t kr = wifi_start_scan(conn, ssid, ssid_len, freqs, n_freqs);
     if (kr != KERN_SUCCESS) {
@@ -144,7 +148,12 @@ static int run_scan_and_wait(io_connect_t conn,
         return -1;
     }
 
+    bool aborted = false;
     for (int i = 0; i < 3000 && g_keep_running; ++i) {
+        if (yield && !aborted && __atomic_load_n(&g_cmds_waiting, __ATOMIC_ACQUIRE) > 0) {
+            wifi_abort_scan();
+            aborted = true;
+        }
         usleep(2000);
         kr = wifi_get_scan_results(conn, out_list);
         if (kr != KERN_SUCCESS) {
@@ -157,6 +166,9 @@ static int run_scan_and_wait(io_connect_t conn,
         }
     }
 
+    if (aborted && out_list->scan_done) {
+        out_list->count = 0U; /* a partial list would replace the app's full one; empty keeps it */
+    }
     if (out_list->count > 1U) {
         qsort(out_list->bss, out_list->count, sizeof(wifi_scan_bss_t), cmp_bss_rssi_desc);
     }
@@ -202,7 +214,7 @@ static int cmd_status(io_connect_t conn, io_service_t svc) {
 static int cmd_scan(io_connect_t conn) {
     wifi_scan_list_t list;
     char err[160] = {0};
-    if (run_scan_and_wait(conn, NULL, 0U, NULL, 0, &list, err, sizeof(err)) != 0) {
+    if (run_scan_and_wait(conn, NULL, 0U, NULL, 0, &list, err, sizeof(err), false) != 0) {
         return 1;
     }
 
@@ -371,7 +383,7 @@ static bool roam_check(io_connect_t conn, const wifi_status_t *st) {
     if (!btm && now < next_ms) return false;
     wifi_scan_list_t list;
     if (run_scan_and_wait(conn, (const uint8_t *)known_ssid, (uint8_t)strlen(known_ssid), known_freqs, n_known,
-                          &list, NULL, 0U) != 0) {
+                          &list, NULL, 0U, false) != 0) {
         next_ms = now + (uint64_t)wait_ms;
         return false;
     }
@@ -492,11 +504,13 @@ static int perform_connect(io_connect_t conn,
         target = &last_bss;
     }
     have_last = false;
-    for (int pass = fast ? 0 : 1; pass < 2 && !target && g_keep_running; ++pass) {
+    /* steps 0 and 1 scan the known channels (one probe in ~20 is missed: a retry costs ~0.2 s, the full scan ~3 s) */
+    for (int step = fast ? 0 : 2; step < 3 && !target && g_keep_running; ++step) {
+        const int pass = step == 2;
         printf("[1/4] Scanning for \"%s\"%s...\n", ssid_arg, pass == 0 ? " (known channels)" : "");
         if (run_scan_and_wait(conn, (const uint8_t *)ssid_arg, (uint8_t)ssid_len,
                               pass == 0 ? known_freqs : NULL, pass == 0 ? n_known : 0,
-                              &list, err_buf, err_cap) != 0) {
+                              &list, err_buf, err_cap, false) != 0) {
             return 1;
         }
         int best = -1000;
@@ -513,8 +527,10 @@ static int perform_connect(io_connect_t conn,
             if (!dup && n_known < 8) known_freqs[n_known++] = b->freq;
         }
         /* the known channels may predate a band choice: off the chosen band, scan everything once */
-        if (pass == 0 && target && strcmp(pref, "auto") != 0 && (pref[0] == '5') != (target->freq >= 5000U))
+        if (pass == 0 && target && strcmp(pref, "auto") != 0 && (pref[0] == '5') != (target->freq >= 5000U)) {
             target = NULL;
+            step = 1; /* straight to the full scan: a retry finds the same wrong band */
+        }
         snprintf(known_ssid, sizeof(known_ssid), "%s", ssid_arg);
         if (target) {
             char v[128];
@@ -1100,6 +1116,8 @@ static void build_status_json(char *out, size_t cap) {
     if (wifi_has_power_save()) sb_appendf(&sb, ",\"power_save\":%s", ps_pref() ? "true" : "false");
     if (wifi_has_set_mac()) sb_appendf(&sb, ",\"mac_random\":%s", mr_pref() ? "true" : "false");
     if (wifi_has_rssi()) sb_appendf(&sb, ",\"roam\":\"%s\"", roam_names[roam_level()]);
+    int rssi = wifi_get_rssi(); /* the current AP in dBm, 0 = no sample */
+    if (rssi) sb_appendf(&sb, ",\"rssi\":%d", rssi);
     sb_appendf(&sb, "}\n");
 }
 
@@ -1146,7 +1164,7 @@ static void execute_pending_scan(io_connect_t conn, uint32_t seq) {
     char err[160] = {0};
     if (conn == IO_OBJECT_NULL) {
         build_err_json("Adapter not connected", reply, sizeof(reply));
-    } else if (run_scan_and_wait(conn, NULL, 0U, NULL, 0, &list, err, sizeof(err)) != 0) {
+    } else if (run_scan_and_wait(conn, NULL, 0U, NULL, 0, &list, err, sizeof(err), true) != 0) {
         build_err_json(err[0] ? err : "Scan failed", reply, sizeof(reply));
     } else {
         build_scan_json(&list, reply, sizeof(reply));
@@ -1155,7 +1173,10 @@ static void execute_pending_scan(io_connect_t conn, uint32_t seq) {
 }
 
 static bool dispatch_daemon_cmd_sync(const daemon_pending_cmd_t *req, char *reply_out, size_t reply_cap) {
+    const bool yield_to = req->kind != CMD_SCAN;
+    if (yield_to) __atomic_add_fetch(&g_cmds_waiting, 1, __ATOMIC_ACQ_REL);
     pthread_mutex_lock(&g_req_lock);
+    if (yield_to) __atomic_sub_fetch(&g_cmds_waiting, 1, __ATOMIC_ACQ_REL);
 
     pthread_mutex_lock(&g_req_wait_lock);
     static uint32_t next_seq;

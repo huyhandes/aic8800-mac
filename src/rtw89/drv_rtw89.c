@@ -29,22 +29,23 @@ static void *gone_watch(void *arg) {
 	return NULL;
 }
 
-/* Realtek's world and ETSI (VN) tables hold 5 GHz ch112-128 to 7 dBm, too weak for the AP to hear;
-   FCC's limits keep those links up. Another country: its two letters in WIFI_CONF_DIR/country */
-static void country(char cc[3]) {
+/* NULL (no file, "auto" or anything but two letters): FCC TX power on 5 GHz, where Realtek's world and ETSI
+   (VN) tables hold ch112-128 to 7 dBm, and ETSI on 2.4 GHz (rtw89_regd.c). Two letters: that country's tables */
+static const char *country(char cc[5]) {
 	FILE *f = fopen(WIFI_CONF_DIR "/country", "r");
-	if (!f || fscanf(f, "%2[A-Za-z]", cc) != 1 || cc[1] == '\0')
-		snprintf(cc, 3, "US");
+	bool ok = f && fscanf(f, "%4[A-Za-z]", cc) == 1 && strlen(cc) == 2;
 	if (f)
 		fclose(f);
+	if (!ok)
+		return NULL;
 	cc[0] = (char)toupper(cc[0]), cc[1] = (char)toupper(cc[1]);
+	return cc;
 }
 
 static int rtw_open(const struct wifi_drv_events *events, struct wifi_drv_info *info, int timeout_ms) {
 	ev = events;
-	char cc[3];
-	country(cc);
-	int rc = rtwd_open(&cb, info->mac, timeout_ms, cc);
+	char cc[5];
+	int rc = rtwd_open(&cb, info->mac, timeout_ms, country(cc));
 	if (rc) /* -ENODEV: not plugged or a probe hiccup, retried; anything else left it half-bound */
 		return rc;
 	pthread_t t;
@@ -85,6 +86,7 @@ const struct wifi_drv wifi_drv_rtw89 = {
 	.name = "rtw89",
 	.open = rtw_open,
 	.scan = rtw_scan,
+	.scan_abort = rtwd_scan_abort,
 	.connect = rtw_connect,
 	.disconnect = rtwd_disconnect,
 	.add_key = rtwd_add_key,

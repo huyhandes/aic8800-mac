@@ -9,11 +9,13 @@ all: build/usbwifid build/libusb-1.0.0.dylib build/usbwifi_netsvc build/USBWifi.
 
 # "USB Wifi" menu bar app (installed as "/Applications/USB Wifi.app")
 MENU_SRC = third_party/yokitea/apps/USBWifi
+# a stable signature keeps the keychain's "Always Allow" for saved networks across builds; ad-hoc without it
+APP_SIGN ?= $(if $(shell security find-identity -v -p codesigning 2>/dev/null | grep -F '"USBWifi Local Signing"'),USBWifi Local Signing,-)
 build/USBWifi.app/Contents/MacOS/USBWifi: $(MENU_SRC)/main.swift $(MENU_SRC)/Info.plist
 	@mkdir -p $(@D)
 	cp $(MENU_SRC)/Info.plist build/USBWifi.app/Contents/Info.plist
 	swiftc -swift-version 5 -O -parse-as-library -framework Cocoa $< -o $@
-	codesign --force --sign - build/USBWifi.app
+	codesign --force --sign "$(APP_SIGN)" build/USBWifi.app
 
 build/usbwifi_netsvc: src/usbwifi_netsvc.c
 	@mkdir -p build
@@ -27,12 +29,12 @@ build/fwload.o: third_party/yokitea/fwload/main.c $(YK_HDR)
 
 # Realtek RTL8852BU: upstream Linux rtw89 (GPL-2.0 OR BSD-3-Clause, unmodified) on the src/lkpi mac80211 shim
 RTW_OBJ  = $(patsubst third_party/rtw89/%.c,build/rtw/%.o,$(wildcard third_party/rtw89/*.c))
-LK_OBJ   = $(patsubst %,build/lk/%.o,kernel usb mac80211 mlme cdcap) build/lk/rtw89_led.o
+LK_OBJ   = $(patsubst %,build/lk/%.o,kernel usb mac80211 mlme cdcap) build/lk/rtw89_led.o build/lk/rtw89_regd.o
 LK_HDR   = $(wildcard src/lkpi/include/*.h src/lkpi/include/*/*.h) src/lkpi/local.h src/lkpi/ccmp.h src/rtw89/rtwd.h src/wifi_drv.h src/rx_reord.h
 build/rtw/%.o: third_party/rtw89/%.c $(LK_HDR)
 	@mkdir -p $(@D)
 	$(CC) -c -std=gnu11 -O2 -Isrc/lkpi/include -DCONFIG_RTW89_DEBUGMSG -Wno-everything $< -o $@
-build/lk/rtw89_led.o: src/lkpi/rtw89_led.c $(LK_HDR)
+build/lk/rtw89_led.o build/lk/rtw89_regd.o: build/lk/%.o: src/lkpi/%.c $(LK_HDR)
 	@mkdir -p $(@D)
 	$(CC) -c -std=gnu11 -O2 -Isrc/lkpi/include -Ithird_party/rtw89 -Wno-everything $< -o $@
 build/lk/%.o: src/lkpi/%.c $(LK_HDR)
@@ -58,7 +60,7 @@ build/libusb-1.0.0.dylib:
 # double-click installer: required core + selectable drivers; the hidden setup pkg runs last
 # (install.sh --setup), so it only wires up the drivers that were ticked. The optional clean pkg runs first
 # (choices-outline order) and carries its own install.sh, since none may be installed yet
-VERSION = 1.1.4
+VERSION = 1.2.0
 PKGROOT = build/pkgroot
 HELPER  = Library/PrivilegedHelperTools/usbwifi
 SUPDIR  = Library/Application Support/USB Wifi
@@ -100,7 +102,7 @@ clean:
 .PHONY: all clean
 
 # self-check (no root): WPA2 handshake and lkpi shim unit tests, then driver bring-up + scan against the plugged dongle
-check: build/usbwifid build/libusb-1.0.0.dylib build/wpa2_test build/reord_test build/aic_framing_test build/drv_contract_test build/kernel_test build/mac80211_test build/mlme_test
+check: build/usbwifid build/libusb-1.0.0.dylib build/wpa2_test build/reord_test build/aic_framing_test build/drv_contract_test build/kernel_test build/mac80211_test build/mlme_test build/regd_test
 	./build/wpa2_test
 	./build/reord_test
 	./build/aic_framing_test
@@ -108,6 +110,7 @@ check: build/usbwifid build/libusb-1.0.0.dylib build/wpa2_test build/reord_test 
 	./build/kernel_test
 	./build/mac80211_test
 	./build/mlme_test
+	./build/regd_test
 	AICD_NO_NET=1 ./build/usbwifid scan
 
 build/wpa2_test: tests/wpa2_test.c src/wpa2.h src/wifi_ctl.h src/ft.h src/wpa3.h src/lkpi/ccmp.h
@@ -126,6 +129,8 @@ build/kernel_test: src/lkpi/tests/kernel_test.c src/lkpi/kernel.c $(LK_HDR)
 	$(CC) -std=gnu11 -Isrc/lkpi/include -Isrc/lkpi $(filter %.c,$^) -o $@
 build/mac80211_test: src/lkpi/tests/mac80211_test.c src/lkpi/mac80211.c src/lkpi/kernel.c $(LK_HDR)
 	$(CC) -std=gnu11 -Wno-everything -Isrc/lkpi/include -Isrc/lkpi $(filter %.c,$^) -o $@
+build/regd_test: src/lkpi/tests/regd_test.c src/lkpi/rtw89_regd.c $(LK_HDR)
+	$(CC) -std=gnu11 -Isrc/lkpi/include -Ithird_party/rtw89 -Wno-everything $< -o $@
 build/mlme_test: src/lkpi/tests/mlme_test.c src/lkpi/mlme.c src/lkpi/mac80211.c src/lkpi/kernel.c $(LK_HDR)
 	$(CC) -std=gnu11 -Wno-everything -Isrc/lkpi/include -Isrc/lkpi src/lkpi/tests/mlme_test.c src/lkpi/mac80211.c src/lkpi/kernel.c -o $@
 .PHONY: check

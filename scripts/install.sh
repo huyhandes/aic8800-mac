@@ -86,6 +86,9 @@ plist() { # label, args...
     printf '<key>Label</key><string>%s</string>\n<key>ProgramArguments</key><array>\n' "$label"
     for a in "$@"; do printf '<string>%s</string>\n' "$a"; done
     printf '</array>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>ThrottleInterval</key><integer>5</integer>\n'
+    # without a ProcessType launchd throttles the daemon: on a busy Mac each USB register access of the
+    # RTL8852BU calibration then waits up to ~1 ms, and a reconnect took 5 s in place of 0.8 s
+    printf '<key>ProcessType</key><string>Interactive</string>\n'
     printf '<key>StandardOutPath</key><string>/var/log/%s.log</string>\n<key>StandardErrorPath</key><string>/var/log/%s.log</string>\n</dict></plist>\n' "$label" "$label"
   } > "/Library/LaunchDaemons/$label.plist"
   chmod 644 "/Library/LaunchDaemons/$label.plist"
