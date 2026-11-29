@@ -27,6 +27,7 @@ bool rtwd_gone(void);
 const char *rtwd_chip(void);
 /* ssid_len 0 = wildcard; freqs NULL/n 0 = every allowed channel */
 int rtwd_scan(const uint8_t *ssid, uint8_t ssid_len, const uint16_t *freqs, int n);
+void rtwd_scan_abort(void);
 struct wifi_ft;
 /* blocks until associated or failed; the BSS must be in the last scan. ft: 802.11r, see wifi_drv.h, or NULL */
 int rtwd_connect(const uint8_t bssid[6], uint16_t freq, const uint8_t *ssid, uint8_t ssid_len,

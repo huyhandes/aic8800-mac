@@ -86,6 +86,7 @@ const struct wifi_drv wifi_drv_rtw89 = {
 	.name = "rtw89",
 	.open = rtw_open,
 	.scan = rtw_scan,
+	.scan_abort = rtwd_scan_abort,
 	.connect = rtw_connect,
 	.disconnect = rtwd_disconnect,
 	.add_key = rtwd_add_key,
