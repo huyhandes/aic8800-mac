@@ -6,8 +6,9 @@ The RTL8852BU picks its TX power from Realtek's per-country tables. The driver r
 `WIFI_CONF_DIR/country` and uses `US` when the file is missing. US was chosen because the ETSI table (VN and
 most of the world) holds 5 GHz channels 112 to 128 to 7 dBm, too weak for the AP to hear.
 
-On 2.4 GHz the US (FCC) table drives the dongle harder than a bus-powered hub can feed, and the hub drops off
-USB. At close range the ETSI 2.4 GHz table also gave more upload: median 105 against 79 Mbit/s over 10
+On 2.4 GHz the dongle and its bus-powered hub drop off USB under load. The suspected cause is the US (FCC)
+table driving the dongle harder than the hub can feed; no test has yet compared drop counts between tables
+(the 2026-11-29 VN run was invalid, the country was written after the dongle had opened). At close range the ETSI 2.4 GHz table also gave more upload: median 105 against 79 Mbit/s over 10
 restarts each. TP-Link rates the TX20U Nano at 10 dBm (FCC) on both bands.
 
 The country can only be changed by editing a root-owned file today.
