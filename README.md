@@ -12,7 +12,7 @@ A menu bar app picks networks and stores their passwords in the login Keychain.
 
 - [Supported hardware](#supported-hardware)
 - [Features](#features)
-- [Quick start](#quick-start)
+- [Install](#install)
 - [Performance](#performance)
 - [How it works](#how-it-works)
   - [Several dongles](#several-dongles)
@@ -48,14 +48,32 @@ the driver has been run on macOS 15 and macOS 27.2.
 - The Wi-Fi link drops on system sleep, so the dongle does not keep waking the Mac.
 - One installer package. Pick the AIC8800D80 driver, the RTL8852BU driver or both.
 
-## Quick start
+## Install
+
+You need an Apple Silicon Mac, one of the dongles above and an administrator account.
 
 1. Download `USBWifi.pkg` from the [latest release](https://github.com/huyhandes/aic8800-mac/releases/latest).
-2. Install it: `sudo installer -pkg ~/Downloads/USBWifi.pkg -target /`. The package is not notarized, so a
-   double-click needs Open Anyway in System Settings > Privacy & Security.
-3. Plug in the dongle, click the USB Wifi icon in the menu bar and pick a network.
+2. Install it. From Terminal, this installs both drivers:
 
-[INSTALL.md](INSTALL.md) has the full steps, what gets installed, uninstalling, building from source and
+   ```sh
+   sudo installer -pkg ~/Downloads/USBWifi.pkg -target /
+   ```
+
+   To pick the driver, double-click the package instead. The package is not notarized, so macOS blocks the
+   first double-click: open System Settings > Privacy & Security and click Open Anyway. On the Installation
+   Type page, tick AIC8800D80, RTL8852BU or both. Clean install on the same page removes every earlier install
+   first. Saved networks and their passwords stay.
+3. Plug in the dongle. Within a few seconds the USB Wifi icon appears in the menu bar, and the menu shows the
+   adapter chip.
+4. Click the icon, pick a network and enter its password once. The password goes into your login Keychain and
+   the network is joined on its own from then on. If macOS asks whether USB Wifi may use a saved password,
+   click Always Allow.
+5. System Settings > Network now lists "USB Wi-Fi" with an IP address.
+
+<p align="center"><img src="assets/screenshots/menu.png" width="354" alt="The USB Wifi menu while connected: link details, network actions, saved networks and app settings"></p>
+<p align="center"><sub>The menu while connected. Network names, the IP address and the MAC address are hidden in this picture.</sub></p>
+
+[INSTALL.md](INSTALL.md) covers upgrading, what gets installed, uninstalling, building from source and
 troubleshooting.
 
 ## Performance
