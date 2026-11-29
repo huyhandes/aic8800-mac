@@ -33,7 +33,7 @@ kern_return_t wifi_start_scan(io_connect_t conn, const uint8_t *ssid, uint8_t ss
                               const uint16_t *freqs, int n_freqs);
 kern_return_t wifi_get_scan_results(io_connect_t conn, wifi_scan_list_t *out);
 /* stops a running scan where the driver can (RTL8852BU); a no-op otherwise */
-void wifi_abort_scan(void);
+bool wifi_abort_scan(void); /* true when a running scan was stopped */
 kern_return_t wifi_connect(io_connect_t conn, const wifi_connect_req_t *in_req, wifi_connect_req_t *out_resp);
 struct wifi_ft;
 bool wifi_has_ft(void); /* the driver does 802.11r FT-PSK (RTL only) */

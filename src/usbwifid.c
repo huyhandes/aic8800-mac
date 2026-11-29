@@ -131,6 +131,9 @@ static void format_sec_str(uint32_t m, char *buf, size_t cap) {
 /* app requests (connect, disconnect, power save...) queued behind the running one: a menu scan yields to them */
 static int g_cmds_waiting;
 
+/* last_bss (below) can be joined without a scan; an aborted scan leaves the driver's list partial and clears it */
+static bool have_last;
+
 static int run_scan_and_wait(io_connect_t conn,
                              const uint8_t *ssid,
                              uint8_t ssid_len,
@@ -150,10 +153,8 @@ static int run_scan_and_wait(io_connect_t conn,
 
     bool aborted = false;
     for (int i = 0; i < 3000 && g_keep_running; ++i) {
-        if (yield && !aborted && __atomic_load_n(&g_cmds_waiting, __ATOMIC_ACQUIRE) > 0) {
-            wifi_abort_scan();
-            aborted = true;
-        }
+        if (yield && !aborted && __atomic_load_n(&g_cmds_waiting, __ATOMIC_ACQUIRE) > 0)
+            aborted = wifi_abort_scan(); /* false on AIC8800 (no abort op) or when the scan already ended */
         usleep(2000);
         kr = wifi_get_scan_results(conn, out_list);
         if (kr != KERN_SUCCESS) {
@@ -166,8 +167,9 @@ static int run_scan_and_wait(io_connect_t conn,
         }
     }
 
-    if (aborted && out_list->scan_done) {
-        out_list->count = 0U; /* a partial list would replace the app's full one; empty keeps it */
+    if (aborted) {
+        have_last = false; /* the next connect scans the known channels (~0.2 s), the last BSS may be gone */
+        if (out_list->scan_done) out_list->count = 0U; /* a partial list would replace the app's full one; empty keeps it */
     }
     if (out_list->count > 1U) {
         qsort(out_list->bss, out_list->count, sizeof(wifi_scan_bss_t), cmp_bss_rssi_desc);
@@ -333,7 +335,6 @@ static int      n_known;
 /* reconnect to the BSS of the last successful join without scanning; cleared on any failure.
    A roam puts its target here and drops the link. */
 static wifi_scan_bss_t last_bss;
-static bool have_last;
 static ft_state_t g_ft; /* RTL FT-PSK (wifi_has_ft): the PMK-R0 a roam within the mobility domain reuses */
 static uint8_t ft_prev[6]; /* the BSS roam_check left, for the reassociation's current AP field */
 static bool ft_roam, ft_off; /* ft_off: a first FT association failed, so plain PSK from now on */

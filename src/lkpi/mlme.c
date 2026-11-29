@@ -1260,16 +1260,20 @@ bool rtwd_gone(void)
 	return M.intf && !lkpi_usb_present(M.intf);
 }
 
-void rtwd_scan_abort(void)
+bool rtwd_scan_abort(void)
 {
+	bool was = false;
+
 	mutex_lock(&op_lock);
 	if (M.l) {
 		wiphy_lock(WIPHY());
-		if (M.scanning)
+		was = M.scanning;
+		if (was)
 			OPS()->cancel_hw_scan(HW(), VIF());
 		wiphy_unlock(WIPHY());
 	}
 	mutex_unlock(&op_lock);
+	return was;
 }
 
 /* shortcut: constant while RTL8852BU is the only rtw89 chip built in */
