@@ -258,6 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var waveTimer: Timer?
     private var waveStep = 0
     private var daemonOffline = true
+    private var reopening = false
     private var adapters: [Int: Adapter] = [:] /* by slot */
 
     private var sortedAdapters: [Adapter] { adapters.values.sorted { $0.slot < $1.slot } }
@@ -282,9 +283,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pollTimer = nil
     }
 
+    /// NSMenu closes on every click; reopen it so a toggle or a pick shows its result in place
+    private func keepMenuOpen() {
+        reopening = true
+        openMenu()
+    }
+
+    /// performClick tracks the menu until it closes; run it from the run loop, not a main-queue block,
+    /// or every DispatchQueue.main.async (scan results, status) waits until the menu closes
+    private func openMenu() {
+        RunLoop.main.perform { self.statusItem.button?.performClick(nil) }
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === self.menu else { return }
         pollStatus()
+        // no scan on a reopen: it would land on a connect just started and delay it
+        if reopening { reopening = false; rebuildMenu(); return }
         // a scan while associated takes the radio off-channel for ~5 s (traffic stalls), so a connected
         // adapter keeps a list under a minute old; "Scan Networks" in its section still forces one
         for a in sortedAdapters where a.ready && !a.isScanning {
@@ -376,14 +391,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case .success(let data):
                     if let resp = try? JSONDecoder().decode(ScanResponse.self, from: data),
                        resp.ok, let list = resp.bss {
-                        a.networks = self.deduplicateAndSort(list, active: a.status)
-                        a.scannedAt = Date()
+                        // an aborted scan (a connect started, hw_scan failed) replies ok with no BSS: keep the last list
+                        let nets = self.deduplicateAndSort(list, active: a.status)
+                        if !nets.isEmpty {
+                            a.networks = nets
+                            a.scannedAt = Date()
+                        }
                         a.message = nil
                         if a.popAfterScan {
                             a.popAfterScan = false
                             self.rebuildMenu()
                             NSApp.activate(ignoringOtherApps: true)
-                            self.statusItem.button?.performClick(nil)
+                            self.openMenu()
                         }
                     } else if let resp = try? JSONDecoder().decode(ScanResponse.self, from: data),
                               let err = resp.error {
@@ -724,10 +743,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func onScan(_ sender: NSMenuItem) {
         if let a = sender.representedObject as? Adapter { triggerScan(a) }
+        keepMenuOpen()
     }
 
     @objc private func onDisconnect(_ sender: NSMenuItem) {
         if let a = sender.representedObject as? Adapter { sendSimpleAction(a, "DISCONNECT", timeoutSec: 8) }
+        keepMenuOpen()
     }
 
     @objc private func onForget(_ sender: NSMenuItem) {
@@ -738,6 +759,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keychainDelete(s)
         }
         sendSimpleAction(a, "FORGET", timeoutSec: 8)
+        keepMenuOpen()
     }
 
     @objc private func onSelectNetwork(_ sender: NSMenuItem) {
@@ -745,10 +767,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let bss = c.bss
         if bss.open {
             performConnect(c.adapter, ssid: bss.ssid, passphrase: nil, save: true)
+            keepMenuOpen()
             return
         }
         if let pw = keychainPassword(bss.ssid) {
             performConnect(c.adapter, ssid: bss.ssid, passphrase: pw, save: true, keychainSec: bss.sec)
+            keepMenuOpen()
             return
         }
         promptForPassword(c.adapter, ssid: bss.ssid, secLabel: bss.sec, allowEditSsid: false)
@@ -840,6 +864,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if fm.fileExists(atPath: url.path) {
             try? fm.removeItem(at: url)
             rebuildMenu()
+            keepMenuOpen()
             return
         }
 
@@ -855,21 +880,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try? data.write(to: url)
         }
         rebuildMenu()
+        keepMenuOpen()
     }
 
     @objc private func onChoice(_ sender: NSMenuItem) {
         guard let c = sender.representedObject as? Choice else { return }
         sendSimpleAction(c.adapter, c.cmd)
+        keepMenuOpen()
     }
 
     @objc private func onPowerSave(_ sender: NSMenuItem) {
         guard let a = sender.representedObject as? Adapter else { return }
         sendSimpleAction(a, sender.state == .on ? "POWERSAVE off" : "POWERSAVE on")
+        keepMenuOpen()
     }
 
     @objc private func onMacRandom(_ sender: NSMenuItem) {
         guard let a = sender.representedObject as? Adapter else { return }
         sendSimpleAction(a, sender.state == .on ? "MACRANDOM off" : "MACRANDOM on")
+        keepMenuOpen()
     }
 
     @objc private func onOpenLog() {
