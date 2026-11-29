@@ -9,11 +9,13 @@ all: build/usbwifid build/libusb-1.0.0.dylib build/usbwifi_netsvc build/USBWifi.
 
 # "USB Wifi" menu bar app (installed as "/Applications/USB Wifi.app")
 MENU_SRC = third_party/yokitea/apps/USBWifi
+# a stable signature keeps the keychain's "Always Allow" for saved networks across builds; ad-hoc without it
+APP_SIGN ?= $(if $(shell security find-identity -v -p codesigning 2>/dev/null | grep -F '"USBWifi Local Signing"'),USBWifi Local Signing,-)
 build/USBWifi.app/Contents/MacOS/USBWifi: $(MENU_SRC)/main.swift $(MENU_SRC)/Info.plist
 	@mkdir -p $(@D)
 	cp $(MENU_SRC)/Info.plist build/USBWifi.app/Contents/Info.plist
 	swiftc -swift-version 5 -O -parse-as-library -framework Cocoa $< -o $@
-	codesign --force --sign - build/USBWifi.app
+	codesign --force --sign "$(APP_SIGN)" build/USBWifi.app
 
 build/usbwifi_netsvc: src/usbwifi_netsvc.c
 	@mkdir -p build
