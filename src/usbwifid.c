@@ -462,6 +462,10 @@ static void install_igtk(io_connect_t conn, const wpa2_ctx_t *c, const uint8_t *
     }
 }
 
+/* secrets on the stack: wiped on every return; the barrier keeps the compiler from dropping a store to a dying variable */
+static void wipe_pmk(uint8_t (*p)[32]) { memset(*p, 0, sizeof(*p)); __asm__ __volatile__("" : : "r"(p) : "memory"); }
+static void wipe_sae(sae_t *p) { memset(p, 0, sizeof(*p)); __asm__ __volatile__("" : : "r"(p) : "memory"); }
+
 static int perform_connect(io_connect_t conn,
                            io_service_t svc,
                            const char *ssid_arg,
@@ -580,7 +584,7 @@ static int perform_connect(io_connect_t conn,
         return 1;
     }
 
-    uint8_t pmk[32] = {0};
+    uint8_t pmk[32] __attribute__((cleanup(wipe_pmk))) = {0};
     uint8_t rsn_ie[22] = {0};
     size_t rsn_ie_len = 0U;
     if (!is_open) {
@@ -609,7 +613,7 @@ static int perform_connect(io_connect_t conn,
         rsn_ie[19] = 4U; /* AKM 00-0f-ac:4, FT-PSK */
         memcpy(ft.md, g_ft.md, 3U);
     }
-    sae_t sae;
+    sae_t sae __attribute__((cleanup(wipe_sae)));
     struct wifi_ft sae_ft = { .sae = sae_step, .arg = &sae };
     if (try_sae) {
         if (sae_init(&sae, st.mac_addr, target->bssid, target->ssid, target->ssid_len, passphrase, strlen(passphrase)) != 0) {
