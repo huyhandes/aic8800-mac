@@ -43,7 +43,7 @@ static struct {
 
     /* state (state_lock) */
     pthread_mutex_t state_lock;
-    bool scanning, scan_done, associated, link_up;
+    bool scanning, scan_done, scan_aborted, associated, link_up;
     uint8_t ap_bssid[6], ap_qos, ap_band, ap_width;
     uint16_t ap_center_freq, assoc_status, disconnect_reason;
     uint8_t target_ssid[WIFI_SSID_LEN], target_ssid_len;
@@ -136,10 +136,10 @@ static void ev_bss(const uint8_t *mgmt, size_t len, uint16_t freq, int8_t rssi) 
 }
 
 static void ev_scan_done(bool aborted) {
-    (void)aborted;
     pthread_mutex_lock(&g.state_lock);
     g.scanning = false;
     g.scan_done = true;
+    g.scan_aborted = aborted;
     pthread_mutex_unlock(&g.state_lock);
 }
 
@@ -461,7 +461,7 @@ kern_return_t wifi_start_scan(io_connect_t conn, const uint8_t *ssid, uint8_t ss
     if (!g.started) return kIOReturnNotReady;
     pthread_mutex_lock(&g.state_lock);
     g.scan_count = 0;
-    g.scan_done = false;
+    g.scan_done = g.scan_aborted = false;
     g.scanning = true;
     memset(g.scan_bss, 0, sizeof(g.scan_bss));
     pthread_mutex_unlock(&g.state_lock);
@@ -486,6 +486,7 @@ kern_return_t wifi_get_scan_results(io_connect_t conn, wifi_scan_list_t *o) {
     o->count = g.scan_count;
     o->scanning = g.scanning;
     o->scan_done = g.scan_done;
+    o->scan_aborted = g.scan_aborted;
     memcpy(o->bss, g.scan_bss, (size_t)g.scan_count * sizeof(wifi_scan_bss_t));
     pthread_mutex_unlock(&g.state_lock);
     return KERN_SUCCESS;

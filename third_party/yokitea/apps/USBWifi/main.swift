@@ -42,6 +42,7 @@ struct ScanBss: Decodable {
 struct ScanResponse: Decodable {
     let ok: Bool
     let bss: [ScanBss]?
+    let aborted: Bool?
     let error: String?
 }
 
@@ -494,10 +495,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case .success(let data):
                     if let resp = try? JSONDecoder().decode(ScanResponse.self, from: data),
                        resp.ok, let list = resp.bss {
-                        // an aborted scan (a connect started, hw_scan failed) replies ok with no BSS: keep the last list
-                        let nets = self.deduplicateAndSort(list, active: a.status)
-                        if !nets.isEmpty {
-                            a.networks = nets
+                        // an aborted scan (a connect started) has a partial list: keep the last one
+                        if resp.aborted != true {
+                            a.networks = self.deduplicateAndSort(list, active: a.status)
                             a.scannedAt = Date()
                         }
                         a.message = nil

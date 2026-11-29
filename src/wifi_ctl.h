@@ -119,7 +119,8 @@ typedef struct {
     uint16_t            count;
     uint8_t             scanning;
     uint8_t             scan_done;
-    uint32_t            reserved;
+    uint8_t             scan_aborted; /* stopped early: the list is partial */
+    uint8_t             reserved[3];
     wifi_scan_bss_t bss[WIFI_MAX_SCAN_BSS];
 } wifi_scan_list_t; /* 8 + 64*56 = 3592 bytes */
 
