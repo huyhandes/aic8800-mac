@@ -169,7 +169,7 @@ static int run_scan_and_wait(io_connect_t conn,
 
     if (aborted) {
         have_last = false; /* the next connect scans the known channels (~0.2 s), the last BSS may be gone */
-        if (out_list->scan_done) out_list->count = 0U; /* a partial list would replace the app's full one; empty keeps it */
+        out_list->scan_aborted = 1U;
     }
     if (out_list->count > 1U) {
         qsort(out_list->bss, out_list->count, sizeof(wifi_scan_bss_t), cmp_bss_rssi_desc);
@@ -1124,7 +1124,9 @@ static void build_status_json(char *out, size_t cap) {
 
 static void build_scan_json(const wifi_scan_list_t *list, char *out, size_t cap) {
     str_builder_t sb = { out, cap, 0U };
-    sb_appendf(&sb, "{\"ok\":true,\"scan_done\":%s,\"bss\":[", list->scan_done ? "true" : "false");
+    /* aborted: the list is partial, the app keeps its last one; a complete empty list clears it */
+    sb_appendf(&sb, "{\"ok\":true,\"scan_done\":%s,\"aborted\":%s,\"bss\":[", list->scan_done ? "true" : "false",
+               list->scan_aborted || !list->scan_done ? "true" : "false");
     for (uint16_t i = 0U; i < list->count; ++i) {
         const wifi_scan_bss_t *b = &list->bss[i];
         char ssid_str[33] = {0};
