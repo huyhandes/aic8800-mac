@@ -27,6 +27,7 @@ struct WifiStatus: Decodable {
     let power_save: Bool? /* absent when the dongle's driver has no power save */
     let mac_random: Bool? /* absent when the driver cannot change its address */
     let roam: String? /* absent when the driver reports no signal for the current AP */
+    let rssi: Int? /* the current AP in dBm; absent when not associated or the driver reports none */
 }
 
 struct ScanBss: Decodable {
@@ -254,7 +255,7 @@ private final class NetChoice {
 
 /// a menu row drawn by hand: NSMenu closes after a click on a plain item, never after a click on an item's view.
 /// Matches a native row on macOS 26+: 24 pt tall, text at 30 pt when a sibling is checked (16 pt otherwise),
-/// no item image (native rows do not draw it either)
+/// the item image (a network's lock and signal) right-aligned
 private final class RowView: NSView {
     private static let font = NSFont.menuFont(ofSize: 0)
     private static let check = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
@@ -277,8 +278,8 @@ private final class RowView: NSView {
         let color: NSColor = !item.isEnabled ? .disabledControlTextColor : lit ? .selectedMenuItemTextColor : .labelColor
         let attrs: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: color]
         let textH = (item.title as NSString).size(withAttributes: attrs).height
-        if item.state == .on, let c = Self.check {
-            let r = NSRect(x: 11, y: floor((bounds.height - c.size.height) / 2), width: c.size.width, height: c.size.height)
+        func tinted(_ c: NSImage, x: CGFloat) {
+            let r = NSRect(x: x, y: floor((bounds.height - c.size.height) / 2), width: c.size.width, height: c.size.height)
             NSImage(size: r.size, flipped: false) { b in
                 c.draw(in: b)
                 color.set()
@@ -286,6 +287,8 @@ private final class RowView: NSView {
                 return true
             }.draw(in: r)
         }
+        if item.state == .on, let c = Self.check { tinted(c, x: 11) }
+        if let img = item.image { tinted(img, x: bounds.width - 16 - img.size.width) }
         let checked = item.menu?.items.contains { $0.state == .on } ?? false
         (item.title as NSString).draw(at: NSPoint(x: checked ? 30 : 16, y: floor((bounds.height - textH) / 2)),
                                       withAttributes: attrs)
@@ -312,9 +315,34 @@ private final class RowView: NSView {
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .menuItem }
-    override func accessibilityLabel() -> String? { enclosingMenuItem?.title }
+    override func accessibilityLabel() -> String? {
+        enclosingMenuItem.map { [$0.title, $0.image?.accessibilityDescription].compactMap { $0 }.joined(separator: ", ") }
+    }
     override func accessibilityValue() -> Any? { enclosingMenuItem?.state == .on ? 1 : 0 }
     override func accessibilityPerformPress() -> Bool { press() }
+}
+
+/// A dongle header drawn in the label color: the menu dims a disabled item's own title
+final class HeaderView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        guard let t = enclosingMenuItem?.attributedTitle else { return }
+        let s = NSMutableAttributedString(attributedString: t)
+        s.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 0, length: s.length))
+        s.draw(at: NSPoint(x: 16, y: floor((bounds.height - s.size().height) / 2)))
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityLabel() -> String? {
+        guard let t = enclosingMenuItem?.attributedTitle else { return nil }
+        var s = t.string
+        t.enumerateAttribute(.attachment, in: NSRange(location: 0, length: t.length)) { v, _, _ in
+            if let d = (v as? NSTextAttachment)?.image?.accessibilityDescription {
+                s = s.replacingOccurrences(of: "\u{FFFC}", with: d + ",")
+            }
+        }
+        return s
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -649,6 +677,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
+    /// draws a disabled item in the label color instead of the dimmed one
+    private func brighten(_ item: NSMenuItem) {
+        let t = item.attributedTitle ?? NSAttributedString(string: item.title, attributes: [.font: NSFont.menuFont(ofSize: 13)])
+        item.attributedTitle = t
+        item.view = HeaderView(frame: NSRect(x: 0, y: 0, width: ceil(t.size().width) + 32, height: 24))
+    }
+
+    /// a symbol in front of the title, because the menu on macOS 26 shows no item image; a template symbol takes the title's color
+    private func prependIcon(_ icon: NSImage, to item: NSMenuItem) {
+        let font = NSFont.menuFont(ofSize: 13)
+        let att = NSTextAttachment()
+        att.image = icon
+        att.bounds = NSRect(x: 0, y: (font.capHeight - icon.size.height) / 2, width: icon.size.width, height: icon.size.height)
+        let t = NSMutableAttributedString(attachment: att)
+        t.append(NSAttributedString(string: " ", attributes: [.font: font]))
+        t.append(item.attributedTitle ?? NSAttributedString(string: item.title, attributes: [.font: font]))
+        item.attributedTitle = t
+    }
+
     /// stay: a click keeps the menu open (a RowView); leave it off for items that open a window or quit
     private func actionItem(_ title: String, _ sel: Selector, _ obj: Any?, key: String = "", stay: Bool = false) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: sel, keyEquivalent: key)
@@ -663,7 +710,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func sync(_ dst: NSMenu, _ src: NSMenu) {
         let same = dst.items.count == src.items.count && zip(dst.items, src.items).allSatisfy {
             $0.isSeparatorItem == $1.isSeparatorItem && ($0.submenu == nil) == ($1.submenu == nil)
-                && ($0.view == nil) == ($1.view == nil) && $0.isHidden == $1.isHidden
+                && $0.view.map { ObjectIdentifier(type(of: $0)) } == $1.view.map { ObjectIdentifier(type(of: $0)) }
+                && $0.isHidden == $1.isHidden
         }
         guard same else {
             let items = src.items
@@ -672,6 +720,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             items.forEach { dst.addItem($0) }
             return
         }
+        /* one width for every row, never narrower than the open menu, so the icons stay right-aligned */
+        let w = (src.items.compactMap { $0.view?.frame.width }
+                 + (menuOpen ? dst.items.compactMap { $0.view?.frame.width } : [])).max() ?? 0
         for (d, s) in zip(dst.items, src.items) where !s.isSeparatorItem {
             d.title = s.title
             d.attributedTitle = s.attributedTitle
@@ -682,6 +733,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             d.isEnabled = s.isEnabled
             d.state = s.state
             d.image = s.image
+            d.view?.frame.size.width = w
             d.view?.needsDisplay = true /* a RowView draws from its item */
             if let ds = d.submenu, let ss = s.submenu { sync(ds, ss) }
         }
@@ -718,8 +770,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func addAdapterSection(_ a: Adapter, multi: Bool, _ menu: NSMenu) {
         guard let st = a.status else { return }
         let chip = (st.chip?.isEmpty == false) ? st.chip! : "Adapter"
-        if multi {
-            menu.addItem(disabledInfoItem("\(a.name) — \(chip)", bold: true))
+        let signal = st.rssi ?? a.networks.first { $0.ssid == st.ssid }?.rssi
+        if multi { /* the networks sit in a submenu here, so the header shows the current signal */
+            let h = disabledInfoItem("\(a.name) — \(chip)", bold: true)
+            if let icon = Self.wifiIcon(signal, connected: st.associated) { prependIcon(icon, to: h) }
+            brighten(h)
+            menu.addItem(h)
         }
         let ind = multi ? "  " : ""
 
@@ -734,7 +790,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if st.associated && st.link_up {
             let band = st.freq >= 5000 ? "5 GHz" : "2.4 GHz"
             let ssidShow = st.ssid.isEmpty ? "(hidden)" : st.ssid
-            menu.addItem(disabledInfoItem("\(ind)Connected: \(ssidShow)", bold: !multi))
+            let c = disabledInfoItem("\(ind)Connected: \(ssidShow)", bold: !multi)
+            if !multi, let icon = Self.wifiIcon(signal) { prependIcon(icon, to: c) } /* with several dongles the header has it */
+            brighten(c)
+            menu.addItem(c)
             let ipText = a.ipv4 ?? "DHCP pending…"
             menu.addItem(disabledInfoItem("\(ind)  \(band) | \(st.bsd) | IP \(ipText)"))
             let speed = a.rate.map { "↓ \(perSec($0.down))   ↑ \(perSec($0.up))" } ?? "↓ …   ↑ …"
@@ -831,15 +890,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for bss in a.networks {
                 let netItem = actionItem(bss.ssid, #selector(onSelectNetwork(_:)), NetChoice(a, bss), stay: true)
                 netItem.state = (st.associated && st.ssid == bss.ssid) ? .on : .off
-                let sym = bss.open ? "wifi" : "lock.fill"
-                if let icon = NSImage(systemSymbolName: sym, accessibilityDescription: bss.sec) {
-                    icon.isTemplate = true
+                if let icon = netIcon(bss) {
                     netItem.image = icon
+                    netItem.view?.frame.size.width += icon.size.width + 8
                 }
                 nets.addItem(netItem)
             }
         }
-        nets.addItem(actionItem("Join Other / Hidden Network…", #selector(onJoinHidden(_:)), a))
+        nets.addItem(actionItem("Join Other…", #selector(onJoinHidden(_:)), a))
+    }
+
+    /// a lock for a secured network, then Wi-Fi bars from the RSSI: 3 from -60 dBm, 2 from -70, 1 from -80
+    private static let iconCfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+    private static func bars(_ rssi: Int) -> Int { rssi >= -60 ? 3 : rssi >= -70 ? 2 : rssi >= -80 ? 1 : 0 }
+    /// Wi-Fi bars for a signal in dBm; a plain symbol when connected with no signal known, crossed out when not connected
+    private static func wifiIcon(_ rssi: Int?, connected: Bool = true) -> NSImage? {
+        let img = !connected ? NSImage(systemSymbolName: "wifi.slash", accessibilityDescription: "not connected")
+            : rssi.map { NSImage(systemSymbolName: "wifi", variableValue: Double(bars($0)) / 3,
+                                 accessibilityDescription: "signal \(bars($0)) of 3") }
+            ?? NSImage(systemSymbolName: "wifi", accessibilityDescription: "connected")
+        return img?.withSymbolConfiguration(iconCfg)
+    }
+
+    private func netIcon(_ b: ScanBss) -> NSImage? {
+        let cfg = Self.iconCfg
+        let bars = Self.bars(b.rssi)
+        guard let wifi = Self.wifiIcon(b.rssi) else { return nil }
+        let lock = b.open ? nil : NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+        let lw = lock.map { $0.size.width + 6 } ?? 0
+        let h = max(wifi.size.height, lock?.size.height ?? 0)
+        let img = NSImage(size: NSSize(width: lw + wifi.size.width, height: h), flipped: false) { _ in
+            if let l = lock { l.draw(in: NSRect(x: 0, y: (h - l.size.height) / 2, width: l.size.width, height: l.size.height)) }
+            wifi.draw(in: NSRect(x: lw, y: (h - wifi.size.height) / 2, width: wifi.size.width, height: wifi.size.height))
+            return true
+        }
+        img.isTemplate = true
+        img.accessibilityDescription = "\(b.open ? "open" : b.sec), signal \(bars) of 3"
+        return img
     }
 
     @objc private func onScan(_ sender: NSMenuItem) {

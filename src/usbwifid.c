@@ -1116,6 +1116,8 @@ static void build_status_json(char *out, size_t cap) {
     if (wifi_has_power_save()) sb_appendf(&sb, ",\"power_save\":%s", ps_pref() ? "true" : "false");
     if (wifi_has_set_mac()) sb_appendf(&sb, ",\"mac_random\":%s", mr_pref() ? "true" : "false");
     if (wifi_has_rssi()) sb_appendf(&sb, ",\"roam\":\"%s\"", roam_names[roam_level()]);
+    int rssi = wifi_get_rssi(); /* the current AP in dBm, 0 = no sample */
+    if (rssi) sb_appendf(&sb, ",\"rssi\":%d", rssi);
     sb_appendf(&sb, "}\n");
 }
 
