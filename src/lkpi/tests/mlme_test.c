@@ -51,6 +51,20 @@ static void rx_plain(u16 seq)
 	ieee80211_rx_napi(HW(), NULL, s, NULL);
 }
 
+/* a beacon or probe response heard during a scan */
+static void rx_bss(u16 stype, u8 last)
+{
+	struct sk_buff *s = alloc_skb(64, GFP_KERNEL);
+	struct ieee80211_mgmt *m = skb_put_zero(s, 40);
+
+	m->frame_control = cpu_to_le16(IEEE80211_FTYPE_MGMT | stype);
+	memset(m->bssid, 2, ETH_ALEN);
+	m->bssid[5] = last;
+	IEEE80211_SKB_RXCB(s)->freq = 2412;
+	rx_mgmt(s);
+	kfree_skb(s);
+}
+
 int main(void)
 {
 	static const u8 key[16] = { 1 };
@@ -76,6 +90,14 @@ int main(void)
 	assert(!M.ptk && M.txblock); /* the old key is gone and the new one never landed */
 	rx_plain(3);
 	assert(delivered == 1);
+
+	/* a new scan reuses slots: a beacon must not lose to the last scan's probe response in its slot */
+	M.scanning = true;
+	rx_bss(IEEE80211_STYPE_PROBE_RESP, 0xa);
+	M.nbss = 0; /* as rtwd_scan() does */
+	rx_bss(IEEE80211_STYPE_BEACON, 0xb);
+	assert(M.nbss == 1 && M.bss[0].bssid[5] == 0xb);
+	M.scanning = false;
 	puts("mlme_test ok");
 	return 0;
 }

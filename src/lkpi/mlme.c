@@ -532,8 +532,10 @@ static void rx_mgmt(struct sk_buff *skb)
 		for (int i = 0; i < M.nbss; i++)
 			if (ether_addr_equal(M.bss[i].bssid, m->bssid))
 				b = &M.bss[i];
-		if (!b && M.nbss < NBSS)
+		if (!b && M.nbss < NBSS) {
 			b = &M.bss[M.nbss++];
+			b->len = 0; /* the slot still holds the last scan's frame, which would win over this beacon */
+		}
 		if (b) {
 			/* keep a probe response over a beacon: it carries the full IE set */
 			if (!ieee80211_is_beacon(fc) || !b->len || ieee80211_is_beacon(((struct ieee80211_mgmt *)b->f)->frame_control)) {
