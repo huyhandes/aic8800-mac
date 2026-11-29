@@ -41,7 +41,8 @@ the driver has been run on macOS 15 and macOS 27.2.
 - Several dongles at once, each with its own network service ("USB Wi-Fi", "USB Wi-Fi 2", ...) and its own
   section in the menu.
 - Menu bar app: scan, join and forget networks, and per dongle a Preferred Band (Auto, 5 GHz, 2.4 GHz),
-  Roaming Sensitivity, Power Saving and MAC Randomization setting.
+  Roaming Sensitivity, Power Saving and MAC Randomization setting. Each network shows its signal bars and a
+  lock when it needs a password, and the connected network shows its current signal.
 - macOS (configd) runs DHCP and IPv6. The link follows the Wi-Fi state, so DHCP runs again after a network
   change.
 - A wrong password shows as "Wrong password" and is not retried forever.
@@ -70,7 +71,7 @@ You need an Apple Silicon Mac, one of the dongles above and an administrator acc
    click Always Allow.
 5. System Settings > Network now lists "USB Wi-Fi" with an IP address.
 
-<p align="center"><img src="assets/screenshots/menu.png" width="354" alt="The USB Wifi menu while connected: link details, network actions, saved networks and app settings"></p>
+<p align="center"><img src="assets/screenshots/menu.png" width="336" alt="The USB Wifi menu while connected: link details, network actions, saved networks and app settings"></p>
 <p align="center"><sub>The menu while connected. Network names, the IP address and the MAC address are hidden in this picture.</sub></p>
 
 [INSTALL.md](INSTALL.md) covers upgrading, what gets installed, uninstalling, building from source and
@@ -100,6 +101,9 @@ Connect times from the daemon log on the same day:
   address with v1.0.2. `scripts/bench-connect.sh` measures it.
 
 The AIC8800D80 has one spatial stream and USB 2.0 caps both dongles at 480 Mbit/s raw (about 310 Mbit/s of
+- Reconnecting the RTL8852BU on 5 GHz took 0.74 s on average to an IP address on 2026-11-29 (25 rounds, 0.67
+  to 1.57 s), and 0.79 s with every CPU core busy. About 0.5 s of it is the RF calibration the chip needs on
+  each connect.
 payload). With v1.0.2 the AIC8800D80 reached about 250 Mbit/s upload and 240 Mbit/s download in LAN `iperf3`
 tests, and a 2 ms ping to the AP against 9 ms for the built-in Wi-Fi.
 
