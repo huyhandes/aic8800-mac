@@ -1,4 +1,6 @@
-# USB Wifi for Apple Silicon Macs
+<p align="center"><img src="assets/logo/icon-512.png" width="128" height="128" alt="USB Wifi logo"></p>
+
+# Unified USB Wifi Driver for Apple Silicon Macs
 
 [![Release](https://img.shields.io/github/v/release/huyhandes/aic8800-mac)](https://github.com/huyhandes/aic8800-mac/releases/latest)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
@@ -99,11 +101,11 @@ Connect times from the daemon log on the same day:
   2.3 s of that, and the rest is the connect and DHCP.
 - Reconnecting the AIC8800D80 to the saved network (DISCONNECT, then RECONNECT) took about 0.5 s to an IP
   address with v1.0.2. `scripts/bench-connect.sh` measures it.
-
-The AIC8800D80 has one spatial stream and USB 2.0 caps both dongles at 480 Mbit/s raw (about 310 Mbit/s of
 - Reconnecting the RTL8852BU on 5 GHz took 0.74 s on average to an IP address on 2026-11-29 (25 rounds, 0.67
   to 1.57 s), and 0.79 s with every CPU core busy. About 0.5 s of it is the RF calibration the chip needs on
   each connect.
+
+The AIC8800D80 has one spatial stream and USB 2.0 caps both dongles at 480 Mbit/s raw (about 310 Mbit/s of
 payload). With v1.0.2 the AIC8800D80 reached about 250 Mbit/s upload and 240 Mbit/s download in LAN `iperf3`
 tests, and a 2 ms ping to the AP against 9 ms for the built-in Wi-Fi.
 

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="USB Wifi app icon">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6A5CFF"/>
+      <stop offset="0.5" stop-color="#3BA4FF"/>
+      <stop offset="1" stop-color="#00D9C0"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#141428" flood-opacity="0.3"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)" filter="url(#shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#shine)"/>
+  <g fill="#FFFFFF" transform="translate(377 232) scale(3.3735) translate(-60 -59)">
+    <g fill="none" stroke="#FFFFFF" stroke-width="15" stroke-linecap="butt">
+      <path d="M60 108.5 A30.5 30.5 0 0 1 90.5 139"/>
+      <path d="M60 87.5 A51.5 51.5 0 0 1 111.5 139"/>
+      <path d="M60 66.5 A72.5 72.5 0 0 1 132.5 139"/>
+    </g>
+    <path d="M60 139 V122 A17 17 0 0 1 77 139 Z"/>
+    <path d="M60 145 H140 V169 A6 6 0 0 1 134 175 H66 A6 6 0 0 1 60 169 Z"/>
+    <path fill-rule="evenodd" d="M70 181 H130 V225 H70 Z M82 192 H94 V203 H82 Z M106 192 H118 V203 H106 Z"/>
+  </g>
+</svg>
