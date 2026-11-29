@@ -10,6 +10,7 @@
 - [Uninstall](#uninstall)
 - [Build from source](#build-from-source)
   - [Run a local build](#run-a-local-build)
+  - [Sign the menu app](#sign-the-menu-app)
 - [Troubleshooting](#troubleshooting)
   - [Daemon switches](#daemon-switches)
 
@@ -113,6 +114,39 @@ The scan step fails while the installed daemon holds the dongles.
 - `sudo scripts/install.sh` installs straight from `build/`, without a package.
 - `sudo scripts/usbwifi-up.sh <SSID>` runs the driver in the foreground for debugging. It asks for the
   passphrase. Do not run it while the daemon is installed, because both claim the USB interface.
+
+### Sign the menu app
+
+The menu app reads saved passphrases from the login keychain. With the default ad-hoc signature every build has
+a new identity, so after each update the keychain asks again for every saved network. If the login keychain holds
+a code signing identity named "USBWifi Local Signing", `make` signs the app with it instead. Then "Always Allow"
+holds across builds, for as long as the same identity signs them. To create one (valid ten years):
+
+```sh
+cat > cs.cnf <<'EOF'
+[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = ext
+[dn]
+CN = USBWifi Local Signing
+[ext]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+EOF
+openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 3650 -config cs.cnf
+PW=$(openssl rand -hex 16)
+openssl pkcs12 -export -inkey key.pem -in cert.pem -out id.p12 -passout pass:$PW -name "USBWifi Local Signing"
+security import id.p12 -k ~/Library/Keychains/login.keychain-db -P "$PW" -T /usr/bin/codesign
+security add-trusted-cert -r trustRoot -p codeSign -k ~/Library/Keychains/login.keychain-db cert.pem
+rm -f key.pem id.p12 cs.cnf
+security find-identity -v -p codesigning   # lists "USBWifi Local Signing"
+```
+
+`make APP_SIGN=-` forces ad-hoc. The certificate is self-signed, so Gatekeeper treats the app the same as an
+ad-hoc one. It only keeps the keychain from asking again. If the private key is lost, builds signed with a new
+identity make the keychain ask once more for each saved network, so export a backup from Keychain Access.
 
 ## Troubleshooting
 
