@@ -296,6 +296,12 @@ static int send_cmd(uint16_t msg_id, uint16_t dest, const void *param, uint16_t 
     pthread_mutex_unlock(&a.cmd_serial);
     if (ret != 0 && getenv("AICD_DEBUG"))
         fprintf(stderr, "aic8800: cmd 0x%04x -> cfm 0x%04x failed (%d, usb=%d)\n", msg_id, cfm_id, ret, urc);
+    /* no CFM in 5 s: the firmware queue is wedged (Linux rwnx marks it crashed), and a late CFM would match the
+       next command with the same id. Restart the worker instead of carrying on */
+    if (ret == -ETIMEDOUT) {
+        fprintf(stderr, "aic8800: cmd 0x%04x got no confirm, restarting\n", msg_id);
+        ev->gone();
+    }
     return ret;
 }
 

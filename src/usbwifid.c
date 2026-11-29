@@ -544,7 +544,8 @@ static int perform_connect(io_connect_t conn,
             step = 1; /* straight to the full scan: a retry finds the same wrong band */
         }
         snprintf(known_ssid, sizeof(known_ssid), "%s", ssid_arg);
-        if (target) {
+        /* the cache keeps the SSID on one line: an SSID with a newline would never match, so it gets no cache */
+        if (target && !strchr(ssid_arg, '\n')) {
             char v[128];
             int len = 0;
             for (int k = 0; k < n_known; ++k) len += snprintf(v + len, sizeof(v) - (size_t)len, "%u ", known_freqs[k]);
