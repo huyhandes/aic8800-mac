@@ -504,7 +504,9 @@ static int perform_connect(io_connect_t conn,
         target = &last_bss;
     }
     have_last = false;
-    for (int pass = fast ? 0 : 1; pass < 2 && !target && g_keep_running; ++pass) {
+    /* steps 0 and 1 scan the known channels (one probe in ~20 is missed: a retry costs ~0.2 s, the full scan ~3 s) */
+    for (int step = fast ? 0 : 2; step < 3 && !target && g_keep_running; ++step) {
+        const int pass = step == 2;
         printf("[1/4] Scanning for \"%s\"%s...\n", ssid_arg, pass == 0 ? " (known channels)" : "");
         if (run_scan_and_wait(conn, (const uint8_t *)ssid_arg, (uint8_t)ssid_len,
                               pass == 0 ? known_freqs : NULL, pass == 0 ? n_known : 0,
@@ -525,8 +527,10 @@ static int perform_connect(io_connect_t conn,
             if (!dup && n_known < 8) known_freqs[n_known++] = b->freq;
         }
         /* the known channels may predate a band choice: off the chosen band, scan everything once */
-        if (pass == 0 && target && strcmp(pref, "auto") != 0 && (pref[0] == '5') != (target->freq >= 5000U))
+        if (pass == 0 && target && strcmp(pref, "auto") != 0 && (pref[0] == '5') != (target->freq >= 5000U)) {
             target = NULL;
+            step = 1; /* straight to the full scan: a retry finds the same wrong band */
+        }
         snprintf(known_ssid, sizeof(known_ssid), "%s", ssid_arg);
         if (target) {
             char v[128];
