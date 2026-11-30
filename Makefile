@@ -4,6 +4,8 @@ INC      = -Ithird_party/yokitea/common -Isrc
 USB      = $(shell pkg-config --cflags --libs libusb-1.0 2>/dev/null || echo -I/opt/homebrew/opt/libusb/include/libusb-1.0 -L/opt/homebrew/opt/libusb/lib -lusb-1.0)
 USB_DIR  = $(shell pkg-config --variable=prefix libusb-1.0 2>/dev/null || echo /opt/homebrew/opt/libusb)
 FW       = -framework IOKit -framework CoreFoundation
+# oldest macOS the binaries run on; clang and ld read it from the environment
+export MACOSX_DEPLOYMENT_TARGET = 14.0
 
 all: build/usbwifid build/libusb-1.0.0.dylib build/usbwifi_netsvc build/USBWifi.app/Contents/MacOS/USBWifi
 
@@ -15,7 +17,7 @@ build/USBWifi.app/Contents/MacOS/USBWifi: $(MENU_SRC)/main.swift $(MENU_SRC)/Inf
 	@mkdir -p $(@D) build/USBWifi.app/Contents/Resources
 	cp $(MENU_SRC)/Info.plist build/USBWifi.app/Contents/Info.plist
 	cp assets/logo/AppIcon.icns build/USBWifi.app/Contents/Resources/AppIcon.icns
-	swiftc -swift-version 5 -O -parse-as-library -framework Cocoa $< -o $@
+	swiftc -swift-version 5 -target $(shell uname -m)-apple-macos$(MACOSX_DEPLOYMENT_TARGET) -O -parse-as-library -framework Cocoa $< -o $@
 	codesign --force --sign "$(APP_SIGN)" build/USBWifi.app
 
 build/usbwifi_netsvc: src/usbwifi_netsvc.c
@@ -56,6 +58,8 @@ build/libusb-1.0.0.dylib:
 	@mkdir -p build
 	cp $(USB_DIR)/lib/libusb-1.0.0.dylib $@ && chmod 755 $@
 	install_name_tool -id @executable_path/libusb-1.0.0.dylib $@
+	# shortcut: Homebrew's bottle is tagged with the build host's macOS but only calls IOKit/CF APIs from before 14; build libusb from source if a new libusb uses newer ones
+	vtool -set-build-version macos $(MACOSX_DEPLOYMENT_TARGET) $$(xcrun --show-sdk-version) -replace -output $@ $@
 	codesign --force --sign - $@
 
 # double-click installer: required core + selectable drivers; the hidden setup pkg runs last

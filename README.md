@@ -32,7 +32,7 @@ A menu bar app picks networks and stores their passwords in the login Keychain.
   `35bc:0108` in Wi-Fi mode.
 
 Other dongles with the same chips and USB IDs should work but are untested. The host is an Apple Silicon Mac;
-the driver has been run on macOS 15 and macOS 27.2.
+the driver needs macOS 14 or later and has been run on macOS 15 and macOS 27.2.
 
 ## Features
 

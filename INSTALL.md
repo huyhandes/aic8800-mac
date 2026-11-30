@@ -16,7 +16,7 @@
 
 ## Requirements
 
-- An Apple Silicon Mac. The driver has been run on macOS 15 and macOS 27.2.
+- An Apple Silicon Mac. The driver needs macOS 14 or later and has been run on macOS 15 and macOS 27.2.
 - A supported USB dongle: AIC8800D80 (such as the UGREEN USB Wi-Fi dongle) or RTL8852BU (such as the TP-Link
   Archer TX20U Nano).
 - An administrator account.

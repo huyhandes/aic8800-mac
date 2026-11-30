@@ -3,6 +3,7 @@
     <title>USB Wifi</title>
     <options customize="always" require-scripts="true" hostArchitectures="arm64,x86_64"/>
     <domains enable_localSystem="true"/>
+    <allowed-os-versions><os-version min="14.0"/></allowed-os-versions>
     <choices-outline>
         <line choice="clean"/>
         <line choice="core"/>
